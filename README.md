@@ -45,6 +45,8 @@ trace with tokens, cost and validation errors.
 | Faces, embeddings, people's names | Browser only |
 | Agent prompts and tool results | Server, pseudonymous (`P3`, `photo_142`) |
 | Email, Stripe ids, entitlements | Server (Postgres, EU) |
+| Sign-in codes, with the email and IP they were requested from | Server, only as HMACs, deleted after 24 h; the code is emailed via Resend |
+| Session tokens | Server, only as SHA-256 hashes, expire after 30 days |
 
 How this is enforced:
 
@@ -61,6 +63,7 @@ How this is enforced:
 | Vercel (Frankfurt) | Hosting | API requests |
 | Neon (EU) | Database | Emails, Stripe ids, pseudonymous traces |
 | Stripe | Payments | Email and payment details (entered on Stripe) |
+| Resend (EU region) | Sign-in emails | Email address and the one-time code |
 | Anthropic | Album agent | Pseudonymous ids and scene labels only |
 
 ## Payments
@@ -75,7 +78,7 @@ verifies the signature, rejects replays older than 5 minutes and processes each 
 - [x] Stripe webhook with signature check and idempotency
 - [x] Allowlist logging and privacy canary tests
 - [x] Agent API contract
-- [ ] Sign-in (email codes)
+- [x] Sign-in (email codes)
 - [ ] On-device face grouping and photo search
 - [ ] Album agent and tools
 - [ ] PDF export and share links

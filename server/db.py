@@ -25,9 +25,9 @@ def get_engine() -> Engine:
     # Serverless functions are short-lived: keep the pool tiny and check connections before use,
     # because Neon closes idle connections when it scales to zero.
     return (
-        create_engine(url, pool_size=1, max_overflow=2, pool_pre_ping=True)
+        create_engine(url, pool_size=1, max_overflow=2, pool_pre_ping=True, hide_parameters=True)
         if url.startswith("postgresql")
-        else create_engine(url, connect_args={"check_same_thread": False})
+        else create_engine(url, connect_args={"check_same_thread": False}, hide_parameters=True)
     )
 
 
