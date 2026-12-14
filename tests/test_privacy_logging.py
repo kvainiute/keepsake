@@ -111,6 +111,63 @@ def test_db_errors_do_not_carry_parameters():
     assert CANARY_EMAIL not in str(exc.value)
 
 
+def _signed_in_buyer(client, monkeypatch) -> str:
+    from datetime import timedelta
+
+    from server.auth import new_session_token, now, token_hash
+    from server.config import get_settings
+    from server.db import _session_factory
+    from server.models import AuthSession, User
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "stripe_secret_key", "sk_test_x")
+    monkeypatch.setattr(settings, "stripe_price_event_pass", "price_event")
+    with _session_factory()() as s:
+        user = User(email=CANARY_EMAIL)
+        s.add(user)
+        s.flush()
+        token = new_session_token()
+        expires_at = now() + timedelta(days=1)
+        s.add(AuthSession(token_hash=token_hash(token), user_id=user.id, expires_at=expires_at))
+        s.commit()
+    client.cookies.set("__Host-keepsake_session", token)
+    return token
+
+
+def test_checkout_logs_no_email_or_session_token(https_client, monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    import stripe
+
+    token = _signed_in_buyer(https_client, monkeypatch)
+    monkeypatch.setattr(
+        stripe.checkout.Session, "create", lambda **_: SimpleNamespace(url="https://checkout.stripe.com/x")
+    )
+    https_client.post("/api/billing/checkout", json={"kind": "event_pass"})
+    captured = capsys.readouterr()
+    out = captured.out + captured.err
+    assert "stripe.checkout.created" in out
+    assert CANARY_EMAIL not in out
+    assert token not in out
+
+
+def test_checkout_stripe_error_logs_no_provider_message(https_client, monkeypatch, capsys):
+    import stripe
+
+    _signed_in_buyer(https_client, monkeypatch)
+
+    def fail(**_):
+        raise stripe.InvalidRequestError(f"Invalid email {CANARY_EMAIL}", param="customer_email")
+
+    monkeypatch.setattr(stripe.checkout.Session, "create", fail)
+    res = https_client.post("/api/billing/checkout", json={"kind": "event_pass"})
+    captured = capsys.readouterr()
+    out = captured.out + captured.err
+    assert "stripe.checkout.failed" in out
+    assert CANARY_EMAIL not in out
+    assert CANARY_EMAIL not in res.text
+
+
 def test_unhandled_error_logs_nothing_personal(https_client, outbox, monkeypatch, capsys):
     from server.routers import auth
 
