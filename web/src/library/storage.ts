@@ -1,7 +1,7 @@
 import type { ProcessedPhoto } from './process.ts'
 
 const DB_NAME = 'keepsake-library'
-const DB_VERSION = 3
+const DB_VERSION = 4
 const NEXT_PHOTO_NUMBER = 'nextPhotoNumber'
 const DEDUP_KEY = 'dedupKey'
 
@@ -44,6 +44,10 @@ export function openLibrary(name = DB_NAME): Promise<IDBDatabase> {
       photoPeople.createIndex('status', 'status')
       if (event.oldVersion >= 2) backfillFacePeople(open.transaction as IDBTransaction)
     }
+    if (event.oldVersion < 4) {
+      db.createObjectStore('largeImages', { keyPath: 'id' })
+      db.createObjectStore('faceCrops', { keyPath: 'id' })
+    }
   }
   return request(open).then((db) => {
     // Lets a tab running newer code upgrade the schema instead of waiting on this connection.
@@ -67,10 +71,10 @@ function backfillFacePeople(tx: IDBTransaction) {
 }
 
 export async function addPhoto(db: IDBDatabase, photo: ProcessedPhoto): Promise<{ id: string; added: boolean }> {
-  const { thumb, contentHash, ...rest } = photo
+  const { thumb, largeImage, contentHash, ...rest } = photo
   const dedupHash = await keyedHash(db, contentHash)
 
-  const tx = db.transaction(['photos', 'hashes', 'thumbs', 'meta'], 'readwrite')
+  const tx = db.transaction(['photos', 'hashes', 'thumbs', 'largeImages', 'meta'], 'readwrite')
   const hashes = tx.objectStore('hashes')
   const existing = await request<string | undefined>(hashes.get(dedupHash))
   if (existing) {
@@ -86,6 +90,7 @@ export async function addPhoto(db: IDBDatabase, photo: ProcessedPhoto): Promise<
   hashes.put(id, dedupHash)
   tx.objectStore('photos').put({ id, ...rest, addedAt: Date.now() } satisfies PhotoRecord)
   tx.objectStore('thumbs').put({ id, bytes: thumb } satisfies ThumbRecord)
+  if (largeImage) tx.objectStore('largeImages').put({ id, bytes: largeImage } satisfies ThumbRecord)
   await done(tx)
   return { id, added: true }
 }
@@ -101,9 +106,28 @@ export async function getThumb(db: IDBDatabase, id: string): Promise<Blob | unde
   return record && new Blob([record.bytes], { type: 'image/jpeg' })
 }
 
+// The larger copy faces are detected on; gone once the photo's faces are saved.
+export async function getLargeImage(db: IDBDatabase, id: string): Promise<Blob | undefined> {
+  const tx = db.transaction('largeImages', 'readonly')
+  const record = await request<ThumbRecord | undefined>(tx.objectStore('largeImages').get(id))
+  return record && new Blob([record.bytes], { type: 'image/jpeg' })
+}
+
 // Keeps the id counters so a cleared-then-reimported photo or person never reuses an old pseudonym.
 export async function clearLibrary(db: IDBDatabase): Promise<void> {
-  const stores = ['photos', 'hashes', 'thumbs', 'faces', 'people', 'faceScans', 'bodies', 'appearanceScans', 'photoPeople']
+  const stores = [
+    'photos',
+    'hashes',
+    'thumbs',
+    'largeImages',
+    'faces',
+    'faceCrops',
+    'people',
+    'faceScans',
+    'bodies',
+    'appearanceScans',
+    'photoPeople',
+  ]
   const tx = db.transaction(stores, 'readwrite')
   for (const store of stores) tx.objectStore(store).clear()
   await done(tx)

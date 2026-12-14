@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { BoxCrop } from './Crops.tsx'
+import { FaceImage } from './Crops.tsx'
 import { centroid, groupNewFaces } from './faces/cluster.ts'
 import { MIN_FACE_PX } from './faces/protocol.ts'
 import type { ScanProgress } from './faces/scanner.ts'
 import { type FaceRecord, listFaces } from './faces/storage.ts'
 import type { PhotoRecord } from './library/storage.ts'
-import { useThumbUrls } from './thumbs.ts'
+import { largestFace, useFaceUrls } from './thumbs.ts'
 
 type Props = { db: IDBDatabase; photos: PhotoRecord[]; progress: ScanProgress | null; error: string; onStop: () => void }
 
@@ -17,7 +17,7 @@ export default function ScanStep({ db, photos, progress, error, onStop }: Props)
   const [remaining, setRemaining] = useState<number | null>(null)
   const started = useRef(0)
   const last = useRef(0)
-  const thumbs = useThumbUrls(db)
+  const urls = useFaceUrls(db)
   const photoById = useMemo(() => new Map(photos.map((p) => [p.id, p])), [photos])
 
   const done = progress?.done ?? 0
@@ -72,12 +72,15 @@ export default function ScanStep({ db, photos, progress, error, onStop }: Props)
             {groups.length} people so far <span className="hint">· final grouping happens at the end</span>
           </h3>
           <ul className="preview-grid">
-            {groups.slice(0, PREVIEW_GROUPS).map((g) => (
-              <li key={g[0].id}>
-                <BoxCrop box={g[0].box} photo={photoById.get(g[0].photoId)} url={thumbs(g[0].photoId)} width={56} label={g[0].id} round />
-                {g.length > 1 && <span className="preview-count">{g.length}</span>}
-              </li>
-            ))}
+            {groups.slice(0, PREVIEW_GROUPS).map((g) => {
+              const f = largestFace(g) ?? g[0]
+              return (
+                <li key={g[0].id}>
+                  <FaceImage face={f} photo={photoById.get(f.photoId)} urls={urls} size={56} label={f.id} />
+                  {g.length > 1 && <span className="preview-count">{g.length}</span>}
+                </li>
+              )
+            })}
             {groups.length > PREVIEW_GROUPS && <li className="hint">+{groups.length - PREVIEW_GROUPS}</li>}
           </ul>
         </>

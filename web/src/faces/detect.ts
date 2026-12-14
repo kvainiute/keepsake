@@ -8,6 +8,15 @@ export type Detection = {
   score: number
 }
 
+// Moves detections found on a larger copy of a photo into the coordinates of the smaller one.
+export function scaleFaces<T extends Detection>(faces: T[], k: number): T[] {
+  return faces.map((f) => ({
+    ...f,
+    box: { x: f.box.x * k, y: f.box.y * k, w: f.box.w * k, h: f.box.h * k },
+    landmarks: f.landmarks.map(([x, y]) => [x * k, y * k] as Point),
+  }))
+}
+
 export type YunetOutputs = Record<string, { data: ArrayLike<number> }>
 
 export const STRIDES = [8, 16, 32] as const

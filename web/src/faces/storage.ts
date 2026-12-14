@@ -25,7 +25,8 @@ export type FaceRecord = {
 // `name` is typed by the user and stays in this browser; everything else refers to people as P<n>.
 export type PersonRecord = { id: string; name: string; createdAt: number }
 
-export type ScannedFace = Omit<FaceRecord, 'id' | 'photoId' | 'personId'>
+// `crop` is a small JPEG of the face for display, cut from the larger scan copy.
+export type ScannedFace = Omit<FaceRecord, 'id' | 'photoId' | 'personId'> & { crop?: ArrayBuffer }
 
 // 'faces' finds people by face only; 'outfits' also detects bodies and matches clothes, which is
 // far slower (on a laptop GPU roughly 0.1 s vs 2 s a photo).
@@ -70,19 +71,27 @@ export async function unscannedPhotoIds(db: IDBDatabase, mode: ScanMode = 'faces
 }
 
 export async function saveScan(db: IDBDatabase, photoId: string, faces: ScannedFace[]): Promise<string[]> {
-  const tx = db.transaction(['faces', 'faceScans', 'meta'], 'readwrite')
+  const tx = db.transaction(['faces', 'faceCrops', 'faceScans', 'meta'], 'readwrite')
   const meta = tx.objectStore('meta')
   let n = (await request<number | undefined>(meta.get(NEXT_FACE_NUMBER))) ?? 1
   const ids: string[] = []
-  for (const face of faces) {
+  for (const { crop, ...face } of faces) {
     const id = `face_${n++}`
     ids.push(id)
     tx.objectStore('faces').put({ ...face, id, photoId, personId: null } satisfies FaceRecord)
+    if (crop) tx.objectStore('faceCrops').put({ id, bytes: crop })
   }
   meta.put(n, NEXT_FACE_NUMBER)
   tx.objectStore('faceScans').put(faces.length, photoId)
   await done(tx)
   return ids
+}
+
+export async function getFaceCrop(db: IDBDatabase, faceId: string): Promise<Blob | undefined> {
+  const record = await request<{ bytes: ArrayBuffer } | undefined>(
+    db.transaction('faceCrops', 'readonly').objectStore('faceCrops').get(faceId),
+  )
+  return record && new Blob([record.bytes], { type: 'image/jpeg' })
 }
 
 export async function listFaces(db: IDBDatabase): Promise<FaceRecord[]> {

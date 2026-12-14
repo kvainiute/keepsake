@@ -1266,22 +1266,111 @@ button.picker-trigger.is-compact.is-open {
 }
 
 .drawer-head {
+  position: sticky;
+  top: -18px;
+  z-index: 1;
   display: flex;
-  align-items: baseline;
-  gap: 10px;
-  margin-bottom: 14px;
+  align-items: center;
+  gap: 12px;
+  margin: -18px -20px 14px;
+  padding: 14px 14px 12px 20px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--separator);
+}
+
+.drawer-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
 }
 
 .drawer-head h3 {
   margin: 0;
-  font-size: 18px;
+  font-size: 17px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.drawer-head button {
-  margin-left: auto;
+.drawer-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  min-height: 0;
+  aspect-ratio: 1;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--fill);
+  color: var(--label-2);
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.drawer-close:hover {
+  background: var(--separator);
+  color: var(--label);
+}
+
+.drawer-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.drawer-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 19;
+  background: rgb(0 0 0 / 0.25);
+}
+
+@keyframes drawer-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes drawer-out {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+.side-drawer.is-entering {
+  animation: drawer-in 0.28s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+.side-drawer.is-leaving {
+  animation: drawer-out 0.2s cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.drawer-scrim.is-entering {
+  animation: fade-in 0.28s ease-out;
+}
+
+.drawer-scrim.is-leaving {
+  animation: fade-out 0.2s ease-in forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .side-drawer,
+  .drawer-scrim {
+    animation: none !important;
+  }
 }
 
 .side-drawer .photo-panel {
@@ -1300,7 +1389,15 @@ button.picker-trigger.is-compact.is-open {
 }
 
 @media (min-width: 1100px) {
-  .shell:has(.side-drawer) {
+  .shell {
+    transition: margin-right 0.28s cubic-bezier(0.2, 0.9, 0.3, 1);
+  }
+
+  .shell:has(.side-drawer:not(.is-leaving)) {
     margin-right: 440px;
+  }
+
+  .drawer-scrim {
+    display: none;
   }
 }

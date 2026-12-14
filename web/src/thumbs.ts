@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { getThumb } from './library/storage.ts'
+import { type FaceRecord, getFaceCrop } from './faces/storage.ts'
+import { getLargeImage, getThumb } from './library/storage.ts'
 
-// Object URLs for thumbnails, loaded on first use and revoked when the component goes away.
-export function useThumbUrls(db: IDBDatabase): (photoId: string) => string | undefined {
+// Object URLs loaded on first use and revoked when the component goes away.
+function useBlobUrls(db: IDBDatabase, load: (db: IDBDatabase, id: string) => Promise<Blob | undefined>) {
   const urls = useRef(new Map<string, string | null>())
   const [, bump] = useState(0)
 
@@ -15,18 +16,46 @@ export function useThumbUrls(db: IDBDatabase): (photoId: string) => string | und
   }, [db])
 
   return useCallback(
-    (photoId: string) => {
+    (id: string) => {
       const map = urls.current
-      if (!map.has(photoId)) {
-        map.set(photoId, null)
-        void getThumb(db, photoId).then((blob) => {
+      if (!map.has(id)) {
+        map.set(id, null)
+        void load(db, id).then((blob) => {
           if (!blob) return
-          map.set(photoId, URL.createObjectURL(blob))
+          map.set(id, URL.createObjectURL(blob))
           bump((n) => n + 1)
         })
       }
-      return map.get(photoId) ?? undefined
+      return map.get(id) ?? undefined
     },
-    [db],
+    [db, load],
   )
+}
+
+export function useThumbUrls(db: IDBDatabase): (photoId: string) => string | undefined {
+  return useBlobUrls(db, getThumb)
+}
+
+// The large copy when the photo has one; photos imported before it existed show their thumbnail.
+async function largeOrThumb(db: IDBDatabase, photoId: string): Promise<Blob | undefined> {
+  return (await getLargeImage(db, photoId)) ?? getThumb(db, photoId)
+}
+
+export function useLargeUrls(db: IDBDatabase): (photoId: string) => string | undefined {
+  return useBlobUrls(db, largeOrThumb)
+}
+
+export type FaceUrls = { crop: (faceId: string) => string | undefined; thumb: (photoId: string) => string | undefined }
+
+export function useFaceUrls(db: IDBDatabase): FaceUrls {
+  const crop = useBlobUrls(db, getFaceCrop)
+  const thumb = useBlobUrls(db, getThumb)
+  return { crop, thumb }
+}
+
+// The face that shows a person best: the largest one.
+export function largestFace(faces: FaceRecord[]): FaceRecord | undefined {
+  let best: FaceRecord | undefined
+  for (const f of faces) if (!best || f.box.w * f.box.h > best.box.w * best.box.h) best = f
+  return best
 }

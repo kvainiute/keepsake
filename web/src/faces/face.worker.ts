@@ -3,11 +3,12 @@ import { decodeNanodet, NANODET_SIZE, REID_HEIGHT, REID_WIDTH, toNanodetInput, t
 import { computeSignature } from '../appearance/moments.ts'
 import type { ScannedBody } from '../appearance/storage.ts'
 import { ALIGNED_SIZE, normalize, SFACE_TEMPLATE, similarityTransform, toSfaceInput } from './align.ts'
-import { decodeYunet, paddedSize, toYunetInput } from './detect.ts'
+import { decodeYunet, paddedSize, scaleFaces, toYunetInput } from './detect.ts'
 import {
   type BodyScan,
   type FaceWorkerRequest,
   type FaceWorkerResponse,
+  FACE_CROP_PX,
   MAX_BODIES,
   MIN_BODY_PX,
   MIN_FACE_PX,
@@ -58,7 +59,7 @@ async function loadBodyModels(backend: Backend): Promise<BodyModels> {
   return { bodies, reid }
 }
 
-async function scan(image: Blob, models: FaceModels, body: BodyModels | null, want: ScanParts) {
+async function scan(image: Blob, faceImage: Blob | undefined, models: FaceModels, body: BodyModels | null, want: ScanParts) {
   const bitmap = await createImageBitmap(image)
   try {
     const { width, height } = bitmap
@@ -66,12 +67,26 @@ async function scan(image: Blob, models: FaceModels, body: BodyModels | null, wa
     const ctx = canvas.getContext('2d', { willReadFrequently: true })
     if (!ctx) throw new Error('No 2D context')
     ctx.drawImage(bitmap, 0, 0)
-    const faces = want.faces ? await scanFaces(bitmap, ctx, models) : undefined
+    const faces = want.faces ? await facesFrom(faceImage, bitmap, ctx, models) : undefined
     const signature = want.signature ? computeSignature(ctx.getImageData(0, 0, width, height).data, width, height) : undefined
     const bodies = body ? await scanBodies(bitmap, body) : undefined
     return { faces: faces?.faces, skippedSmall: faces?.skippedSmall ?? 0, signature, bodies }
   } finally {
     bitmap.close()
+  }
+}
+
+async function facesFrom(faceImage: Blob | undefined, bitmap: ImageBitmap, ctx: OffscreenCanvasRenderingContext2D, models: FaceModels) {
+  if (!faceImage) return scanFaces(bitmap, ctx, models)
+  const large = await createImageBitmap(faceImage)
+  try {
+    const largeCtx = new OffscreenCanvas(large.width, large.height).getContext('2d', { willReadFrequently: true })
+    if (!largeCtx) throw new Error('No 2D context')
+    largeCtx.drawImage(large, 0, 0)
+    const found = await scanFaces(large, largeCtx, models)
+    return { ...found, faces: scaleFaces(found.faces, bitmap.width / large.width) }
+  } finally {
+    large.close()
   }
 }
 
@@ -89,6 +104,10 @@ async function scanFaces(bitmap: ImageBitmap, ctx: OffscreenCanvasRenderingConte
 
   const faces: ScannedFace[] = []
   let skippedSmall = 0
+  const thumb = new OffscreenCanvas(FACE_CROP_PX, FACE_CROP_PX)
+  const thumbCtx = thumb.getContext('2d')
+  if (!thumbCtx) throw new Error('No 2D context')
+  thumbCtx.imageSmoothingQuality = 'high'
   for (const d of detections) {
     if (Math.min(d.box.w, d.box.h) < MIN_FACE_PX) {
       skippedSmall++
@@ -102,7 +121,14 @@ async function scanFaces(bitmap: ImageBitmap, ctx: OffscreenCanvasRenderingConte
     const result = await recognizer.run({
       data: new ort.Tensor('float32', toSfaceInput(pixels), [1, 3, ALIGNED_SIZE, ALIGNED_SIZE]),
     })
-    faces.push({ ...d, vector: normalize((await result.fc1.getData()) as Float32Array) })
+    const side = Math.max(d.box.w * 1.4, d.box.h * 1.15)
+    const cx = d.box.x + d.box.w / 2
+    const cy = d.box.y + d.box.h / 2
+    thumbCtx.fillStyle = '#e5e5ea'
+    thumbCtx.fillRect(0, 0, FACE_CROP_PX, FACE_CROP_PX)
+    thumbCtx.drawImage(bitmap, cx - side / 2, cy - side / 2, side, side, 0, 0, FACE_CROP_PX, FACE_CROP_PX)
+    const crop = await (await thumb.convertToBlob({ type: 'image/jpeg', quality: 0.85 })).arrayBuffer()
+    faces.push({ ...d, vector: normalize((await result.fc1.getData()) as Float32Array), crop })
   }
   return { faces, skippedSmall }
 }
@@ -147,7 +173,7 @@ async function scanBodies(bitmap: ImageBitmap, models: BodyModels): Promise<Body
 }
 
 self.onmessage = async (event: MessageEvent<FaceWorkerRequest>) => {
-  const { photoId, image, ...want } = event.data
+  const { photoId, image, faceImage, ...want } = event.data
   let response: FaceWorkerResponse
   try {
     faceModels ??= loadFaceModels().catch((err) => {
@@ -162,7 +188,7 @@ self.onmessage = async (event: MessageEvent<FaceWorkerRequest>) => {
       })
     }
     const body = want.bodies ? await bodyModels : null
-    response = { ok: true, photoId, backend: faces.backend, ...(await scan(image, faces, body, want)) }
+    response = { ok: true, photoId, backend: faces.backend, ...(await scan(image, faceImage, faces, body, want)) }
   } catch (err) {
     response = { ok: false, photoId, error: err instanceof Error ? err.name : 'Error' }
   }

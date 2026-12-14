@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { confirmPresence, listPhotoPeople, refreshSuggestions, rejectPresence } from './appearance/storage.ts'
 import type { PhotoPersonRecord } from './appearance/suggestions.ts'
-import { BoxCrop } from './Crops.tsx'
+import { FaceImage } from './Crops.tsx'
 import { type FaceRecord, listFaces, listPeople, type PersonRecord } from './faces/storage.ts'
 import type { PhotoRecord } from './library/storage.ts'
 import PersonPicker from './PersonPicker.tsx'
-import { useThumbUrls } from './thumbs.ts'
+import { largestFace, useFaceUrls } from './thumbs.ts'
 
 type Props = {
   db: IDBDatabase
@@ -14,19 +14,21 @@ type Props = {
   url?: string
   revision: number
   onChange: () => void
-  onClose: () => void
 }
 
 // Who is in one photo, with add and remove by hand.
-export default function PhotoPeople({ db, photo, photos, url, revision, onChange, onClose }: Props) {
+export default function PhotoPeople({ db, photo, photos, url, revision, onChange }: Props) {
   const [records, setRecords] = useState<PhotoPersonRecord[]>([])
   const [people, setPeople] = useState<PersonRecord[]>([])
   const [faces, setFaces] = useState<FaceRecord[]>([])
-  const thumbs = useThumbUrls(db)
+  const urls = useFaceUrls(db)
   const photoById = useMemo(() => new Map(photos.map((p) => [p.id, p])), [photos])
   const firstFace = useMemo(() => {
     const map = new Map<string, FaceRecord>()
-    for (const f of faces) if (f.personId && !map.has(f.personId)) map.set(f.personId, f)
+    for (const f of faces) {
+      const prev = f.personId ? map.get(f.personId) : undefined
+      if (f.personId && (!prev || largestFace([prev, f]) === f)) map.set(f.personId, f)
+    }
     return map
   }, [faces])
   const [error, setError] = useState('')
@@ -65,13 +67,6 @@ export default function PhotoPeople({ db, photo, photos, url, revision, onChange
     <div className="photo-panel" aria-label={`People in ${photo.id}`}>
       {url && <img src={url} alt={photo.id} width={photo.thumbWidth} height={photo.thumbHeight} />}
       <div>
-        <div className="person-row">
-          <strong>{photo.id}</strong>
-          <span className="hint">{photo.takenAt.replace('T', ' ')}</span>
-          <button type="button" className="link" onClick={onClose}>
-            Close
-          </button>
-        </div>
         <ul className="chips">
           {inPhoto.length === 0 && <li className="hint">Nobody yet</li>}
           {inPhoto.map((r) => (
@@ -103,7 +98,7 @@ export default function PhotoPeople({ db, photo, photos, url, revision, onChange
                 id: p.id,
                 name: p.name || p.id,
                 avatar: f && (
-                  <BoxCrop box={f.box} photo={photoById.get(f.photoId)} url={thumbs(f.photoId)} width={28} label={p.name || p.id} round />
+                  <FaceImage face={f} photo={photoById.get(f.photoId)} urls={urls} size={28} label={p.name || p.id} />
                 ),
               }
             })}

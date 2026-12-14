@@ -11,6 +11,7 @@ import {
   renamePerson,
   duplicateSuggestions,
   getExpectedPeople,
+  getFaceCrop,
   markDifferentPeople,
   pendingScans,
   setExpectedPeople,
@@ -18,6 +19,8 @@ import {
   saveScan,
   unscannedPhotoIds,
 } from './storage.ts'
+import { largestFace } from '../thumbs.ts'
+import { likelyDuplicates, pairId } from './duplicates.ts'
 import { noisyCopy, randomUnit, rng } from './vectors.test-helpers.ts'
 
 let dbName: string
@@ -58,6 +61,25 @@ async function libraryWithPhotos(count: number) {
 const byId = (faces: FaceRecord[]) => new Map(faces.map((f) => [f.id, f]))
 
 describe('face storage', () => {
+  it('keeps each face crop apart from the face record until the library is cleared', async () => {
+    const db = await libraryWithPhotos(1)
+    const [id, plain] = await saveScan(db, 'photo_1', [{ ...face(alice), crop: new Uint8Array([7, 7, 7]).buffer }, face(bob)])
+
+    expect((await getFaceCrop(db, id))?.size).toBe(3)
+    expect(await getFaceCrop(db, plain)).toBeUndefined()
+    expect((await listFaces(db)).every((f) => !('crop' in f))).toBe(true)
+    await clearLibrary(db)
+    expect(await getFaceCrop(db, id)).toBeUndefined()
+    db.close()
+  })
+
+  it('picks the largest face to show a person', () => {
+    const small = { ...face(alice), id: 'a', photoId: 'p', personId: 'P1' }
+    const big = { ...small, id: 'b', box: { x: 0, y: 0, w: 80, h: 90 } }
+    expect(largestFace([small, big, small])?.id).toBe('b')
+    expect(largestFace([])).toBeUndefined()
+  })
+
   it('tracks which photos were scanned, including ones with no faces', async () => {
     const db = await libraryWithPhotos(3)
     expect(await unscannedPhotoIds(db)).toEqual(['photo_1', 'photo_2', 'photo_3'])
@@ -159,7 +181,7 @@ describe('face storage', () => {
     expect((await listPeople(db)).map((p) => p.id)).toEqual(['P2'])
   })
 
-  it('groups toward the user’s head count, allowing up to 10% over', async () => {
+  it('never merges people to reach the user’s head count', async () => {
     const crowd = (seed: number) => {
       const r = rng(seed)
       return Array.from({ length: 6 }, () => randomUnit(r)).flatMap((base) =>
@@ -169,7 +191,8 @@ describe('face storage', () => {
     const plain = await libraryWithPhotos(1)
     await saveScan(plain, 'photo_1', crowd(31))
     await groupUnassignedFaces(plain)
-    expect((await listPeople(plain)).length).toBeGreaterThan(6)
+    const uncounted = (await listPeople(plain)).length
+    expect(uncounted).toBeGreaterThan(6)
 
     dbName += '-counted'
     const counted = await libraryWithPhotos(1)
@@ -178,7 +201,7 @@ describe('face storage', () => {
     expect(await getExpectedPeople(counted)).toBe(6)
     await saveScan(counted, 'photo_1', crowd(31))
     await groupUnassignedFaces(counted)
-    expect((await listPeople(counted)).length).toBeLessThanOrEqual(6)
+    expect((await listPeople(counted)).length).toBe(uncounted)
     await setExpectedPeople(counted, null)
     expect(await getExpectedPeople(counted)).toBeNull()
   })
@@ -192,6 +215,18 @@ describe('face storage', () => {
     expect(pairs.map((p) => [p.a, p.b])).toEqual([['P1', 'P2']])
     await markDifferentPeople(db, 'P2', 'P1')
     expect(await duplicateSuggestions(db)).toEqual([])
+  })
+
+  it('asks about each person’s closest match only, then the next after an answer', () => {
+    const r = rng(7)
+    const base = randomUnit(r)
+    const people = ['P1', 'P2', 'P3'].map((id) => ({ id, centroid: noisyCopy(base, 0.02, r) }))
+    const first = likelyDuplicates(people, new Set())
+    expect(first).toHaveLength(1)
+    const next = likelyDuplicates(people, new Set([pairId(first[0].a, first[0].b)]))
+    expect(next).toHaveLength(1)
+    expect(next[0]).not.toEqual(first[0])
+    expect(likelyDuplicates([people[0], { id: 'P9', centroid: randomUnit(r) }], new Set())).toEqual([])
   })
 
   it('upgrades a version 1 library in place', async () => {

@@ -1,9 +1,10 @@
-import { type DragEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
+import { type DragEvent, useCallback, useEffect, useMemo, useState } from 'react'
 import { refreshSuggestions } from './appearance/storage.ts'
-import { BoxCrop } from './Crops.tsx'
+import { FaceImage } from './Crops.tsx'
 import Drawer from './Drawer.tsx'
+import { animateDrawerClosed } from './drawerControl.ts'
 import PersonPicker, { type PickerOption } from './PersonPicker.tsx'
-import { useThumbUrls } from './thumbs.ts'
+import { type FaceUrls, largestFace, useFaceUrls } from './thumbs.ts'
 import {
   type FaceRecord,
   listFaces,
@@ -15,23 +16,28 @@ import {
 } from './faces/storage.ts'
 import type { PhotoRecord } from './library/storage.ts'
 
-type Props = { db: IDBDatabase; photos: PhotoRecord[]; revision: number; onChange: () => void }
+type Props = {
+  db: IDBDatabase
+  photos: PhotoRecord[]
+  revision: number
+  onChange: () => void
+  open: string | null
+  onOpen: (personId: string | null) => void
+}
 
-export default function People({ db, photos, revision, onChange }: Props) {
+export default function People({ db, photos, revision, onChange, open: selected, onOpen }: Props) {
   const [people, setPeople] = useState<PersonRecord[]>([])
   const [faces, setFaces] = useState<FaceRecord[]>([])
-  const [selected, setSelected] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [dragging, setDragging] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<string | null>(null)
-  const thumbs = useThumbUrls(db)
+  const urls = useFaceUrls(db)
 
   const reload = useCallback(
     () =>
       Promise.all([listPeople(db), listFaces(db)]).then(([p, f]) => {
         setPeople(p)
         setFaces(f)
-        setSelected((s) => (s && p.some((x) => x.id === s) ? s : null))
       }),
     [db],
   )
@@ -62,11 +68,11 @@ export default function People({ db, photos, revision, onChange }: Props) {
   }
 
   const person = selected ? people.find((p) => p.id === selected) : undefined
-  const close = useCallback(() => setSelected(null), [])
+  const close = useCallback(() => onOpen(null), [onOpen])
 
   function merge(into: string, from: string) {
     if (into === from || !window.confirm(`Merge ${label(ordered, from)} into ${label(ordered, into)}?`)) return
-    setSelected((s) => (s === from ? into : s))
+    if (selected === from) onOpen(into)
     void act(() => mergePeople(db, into, from))()
   }
 
@@ -96,6 +102,7 @@ export default function People({ db, photos, revision, onChange }: Props) {
         <ul className="people-grid">
           {ordered.map((p) => {
             const own = facesByPerson.get(p.id) ?? []
+            const best = largestFace(own)
             return (
               <li
                 key={p.id}
@@ -128,9 +135,9 @@ export default function People({ db, photos, revision, onChange }: Props) {
                     .join(' ')}
                   aria-label={`${p.name || p.id}, ${own.length} faces`}
                   aria-pressed={p.id === selected}
-                  onClick={() => setSelected(p.id === selected ? null : p.id)}
+                  onClick={() => (p.id === selected ? animateDrawerClosed() : onOpen(p.id))}
                 >
-                  {own[0] && <FaceCrop face={own[0]} photo={photoById.get(own[0].photoId)} url={thumbs(own[0].photoId)} size={88} />}
+                  {best && <FaceCrop face={best} photo={photoById.get(best.photoId)} urls={urls} size={88} />}
                   <span className="person-name">{p.name || p.id}</span>
                   <span className="hint">{own.length}</span>
                 </button>
@@ -141,11 +148,7 @@ export default function People({ db, photos, revision, onChange }: Props) {
       )}
 
       {person && (
-        <PersonDrawer
-          title={person.name || person.id}
-          count={facesByPerson.get(person.id)?.length ?? 0}
-          onClose={close}
-        >
+        <Drawer title={person.name || person.id} detail={`${facesByPerson.get(person.id)?.length ?? 0} faces`} onClose={close}>
           <PersonPanel
           key={`${person.id}:${person.name}`}
           person={person}
@@ -154,37 +157,23 @@ export default function People({ db, photos, revision, onChange }: Props) {
             .filter((p) => p.id !== person.id)
             .map((p) => {
               const own = facesByPerson.get(p.id) ?? []
+              const best = largestFace(own)
               return {
                 id: p.id,
                 name: p.name || p.id,
                 detail: own.length === 1 ? '1 photo' : `${own.length} photos`,
-                avatar: own[0] && <FaceCrop face={own[0]} photo={photoById.get(own[0].photoId)} url={thumbs(own[0].photoId)} size={28} />,
+                avatar: best && <FaceCrop face={best} photo={photoById.get(best.photoId)} urls={urls} size={28} />,
               }
             })}
           photoById={photoById}
-          thumbs={thumbs}
+          urls={urls}
           onRename={(name) => act(() => renamePerson(db, person.id, name))()}
           onMerge={(into) => merge(into, person.id)}
           onMove={(faceId, to) => act(() => moveFace(db, faceId, to))()}
           />
-        </PersonDrawer>
+        </Drawer>
       )}
     </section>
-  )
-}
-
-function PersonDrawer({ title, count, onClose, children }: { title: string; count: number; onClose: () => void; children: ReactNode }) {
-  return (
-    <Drawer label={title} onClose={onClose}>
-      <header className="drawer-head">
-        <h3>{title}</h3>
-        <span className="hint">{count} faces</span>
-        <button type="button" className="link" onClick={onClose}>
-          Close
-        </button>
-      </header>
-      {children}
-    </Drawer>
   )
 }
 
@@ -216,13 +205,13 @@ type PanelProps = {
   faces: FaceRecord[]
   options: PickerOption[]
   photoById: Map<string, PhotoRecord>
-  thumbs: (photoId: string) => string | undefined
+  urls: FaceUrls
   onRename: (name: string) => void
   onMerge: (into: string) => void
   onMove: (faceId: string, to: string | null) => void
 }
 
-function PersonPanel({ person, faces, options, photoById, thumbs, onRename, onMerge, onMove }: PanelProps) {
+function PersonPanel({ person, faces, options, photoById, urls, onRename, onMerge, onMove }: PanelProps) {
   const [name, setName] = useState(person.name)
   const save = () => {
     if (name.trim() !== person.name) onRename(name)
@@ -256,7 +245,7 @@ function PersonPanel({ person, faces, options, photoById, thumbs, onRename, onMe
                 faceDragImage(e)
               }}
             >
-              <FaceCrop face={f} photo={photoById.get(f.photoId)} url={thumbs(f.photoId)} size={96} />
+              <FaceCrop face={f} photo={photoById.get(f.photoId)} urls={urls} size={96} />
             </span>
             <PersonPicker
               compact
@@ -272,8 +261,8 @@ function PersonPanel({ person, faces, options, photoById, thumbs, onRename, onMe
   )
 }
 
-function FaceCrop({ face, photo, url, size }: { face: FaceRecord; photo?: PhotoRecord; url?: string; size: number }) {
-  return <BoxCrop box={face.box} photo={photo} url={url} width={size} label={face.id} round />
+function FaceCrop({ face, photo, urls, size }: { face: FaceRecord; photo?: PhotoRecord; urls: FaceUrls; size: number }) {
+  return <FaceImage face={face} photo={photo} urls={urls} size={size} label={face.id} />
 }
 
 function label(people: PersonRecord[], id: string): string {
