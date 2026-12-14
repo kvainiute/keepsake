@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import Library from './Library.tsx'
 import Login from './Login.tsx'
 
 type Health =
@@ -51,6 +52,8 @@ export default function App() {
           </button>
         </div>
       )}
+
+      <Library />
 
       <div className="card">
         <div className="status">
