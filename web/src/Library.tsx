@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { type ComponentType, type DragEvent, useCallback, useEffect, useRef, useState } from 'react'
+import { photosFromDrop } from './library/drop.ts'
 import { createWorkerPool, defaultWorkerCount, type ImportProgress, importPhotos } from './library/importer.ts'
 import { hasDirectoryPicker, photosFromFileList, pickFolderWithFsAccess } from './library/picker.ts'
 import People from './People.tsx'
 import { addPhoto, clearLibrary, getThumb, listPhotos, openLibrary, type PhotoRecord } from './library/storage.ts'
 
-export default function Library() {
+export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () => void }> } = {}) {
   const [db, setDb] = useState<IDBDatabase | null>(null)
   const [photos, setPhotos] = useState<PhotoRecord[]>([])
   const [progress, setProgress] = useState<ImportProgress | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [dragging, setDragging] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -60,6 +62,23 @@ export default function Library() {
     }
   }
 
+  function onDragOver(e: DragEvent) {
+    if (!e.dataTransfer.types.includes('Files')) return
+    e.preventDefault()
+    setDragging(true)
+  }
+
+  async function onDrop(e: DragEvent) {
+    e.preventDefault()
+    setDragging(false)
+    if (busy) return
+    try {
+      await runImport(await photosFromDrop(e.dataTransfer))
+    } catch {
+      setError('Could not read those files.')
+    }
+  }
+
   async function clear() {
     if (!db || !window.confirm('Remove all photos from this browser’s library? Your original files are not touched.')) return
     await clearLibrary(db)
@@ -69,7 +88,14 @@ export default function Library() {
 
   return (
     <>
-      <section className="card library">
+      <section
+        className={`card library${dragging ? ' is-dragging' : ''}${photos.length === 0 ? ' is-empty' : ''}`}
+        onDragOver={onDragOver}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false)
+        }}
+        onDrop={onDrop}
+      >
         <div className="library-bar">
           <h2>Library</h2>
           <span className="hint">{photos.length} photos</span>
@@ -105,6 +131,7 @@ export default function Library() {
           </p>
         )}
         {error && <p className="error">{error}</p>}
+        {photos.length === 0 && !busy && Empty && <Empty choose={choose} />}
         {db && photos.length > 0 && (
           <ul className="grid">
             {photos.map((p) => (
