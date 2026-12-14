@@ -1,20 +1,40 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { confirmPresence, listPhotoPeople, refreshSuggestions, rejectPresence } from './appearance/storage.ts'
 import type { PhotoPersonRecord } from './appearance/suggestions.ts'
-import { listPeople, type PersonRecord } from './faces/storage.ts'
+import { BoxCrop } from './Crops.tsx'
+import { type FaceRecord, listFaces, listPeople, type PersonRecord } from './faces/storage.ts'
 import type { PhotoRecord } from './library/storage.ts'
+import PersonPicker from './PersonPicker.tsx'
+import { useThumbUrls } from './thumbs.ts'
 
-type Props = { db: IDBDatabase; photo: PhotoRecord; url?: string; revision: number; onChange: () => void; onClose: () => void }
+type Props = {
+  db: IDBDatabase
+  photo: PhotoRecord
+  photos: PhotoRecord[]
+  url?: string
+  revision: number
+  onChange: () => void
+  onClose: () => void
+}
 
 // Who is in one photo, with add and remove by hand.
-export default function PhotoPeople({ db, photo, url, revision, onChange, onClose }: Props) {
+export default function PhotoPeople({ db, photo, photos, url, revision, onChange, onClose }: Props) {
   const [records, setRecords] = useState<PhotoPersonRecord[]>([])
   const [people, setPeople] = useState<PersonRecord[]>([])
+  const [faces, setFaces] = useState<FaceRecord[]>([])
+  const thumbs = useThumbUrls(db)
+  const photoById = useMemo(() => new Map(photos.map((p) => [p.id, p])), [photos])
+  const firstFace = useMemo(() => {
+    const map = new Map<string, FaceRecord>()
+    for (const f of faces) if (f.personId && !map.has(f.personId)) map.set(f.personId, f)
+    return map
+  }, [faces])
   const [error, setError] = useState('')
 
   const reload = useCallback(
     () =>
-      Promise.all([listPhotoPeople(db), listPeople(db)]).then(([r, p]) => {
+      Promise.all([listPhotoPeople(db), listPeople(db), listFaces(db)]).then(([r, p, f]) => {
+        setFaces(f)
         setRecords(r.filter((x) => x.photoId === photo.id))
         setPeople(p)
       }),
@@ -75,21 +95,20 @@ export default function PhotoPeople({ db, photo, url, revision, onChange, onClos
           ))}
         </ul>
         {addable.length > 0 && (
-          <select
-            aria-label="Add a person"
-            value=""
-            onChange={(e) => {
-              const personId = e.target.value
-              if (personId) void act(() => confirmPresence(db, photo.id, personId))()
-            }}
-          >
-            <option value="">Add a person…</option>
-            {addable.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name || p.id}
-              </option>
-            ))}
-          </select>
+          <PersonPicker
+            label="Add a person…"
+            options={addable.map((p) => {
+              const f = firstFace.get(p.id)
+              return {
+                id: p.id,
+                name: p.name || p.id,
+                avatar: f && (
+                  <BoxCrop box={f.box} photo={photoById.get(f.photoId)} url={thumbs(f.photoId)} width={28} label={p.name || p.id} round />
+                ),
+              }
+            })}
+            onPick={(personId) => void act(() => confirmPresence(db, photo.id, personId))()}
+          />
         )}
         {error && <p className="error">{error}</p>}
       </div>

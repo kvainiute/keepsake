@@ -7,6 +7,11 @@ export type PersonCentroid = { id: string; centroid: Float32Array }
 // a centroid sits closer to its members, so this is set higher. Not yet tuned on real events.
 export const SAME_PERSON_THRESHOLD = 0.45
 
+// A head count from the user moves the threshold, but only within these bounds.
+export const MIN_SAME_PERSON_THRESHOLD = 0.35
+export const MAX_SAME_PERSON_THRESHOLD = 0.6
+const THRESHOLD_STEP = 0.025
+
 export function cosine(a: ArrayLike<number>, b: ArrayLike<number>): number {
   let dot = 0
   for (let i = 0; i < a.length; i++) dot += a[i] * b[i]
@@ -88,6 +93,30 @@ export function groupNewFaces(
     else rest.push(face)
   }
   return { assigned, newGroups: clusterFaces(rest, threshold) }
+}
+
+// Aim a little over the user's head count, never under: extra groups are easy to merge back, two
+// people fused into one are not.
+export const EXPECTED_OVERSHOOT = 0.1
+
+export function expectedCap(expected: number): number {
+  return Math.max(expected, Math.floor(expected * (1 + EXPECTED_OVERSHOOT)))
+}
+
+// The strictest threshold in [floor, ceiling] at which existing people plus new groups stay within
+// expectedCap(expected). Falls back to the default when existing people already fill the cap.
+export function thresholdForExpected(
+  newFaces: FaceVector[],
+  people: PersonCentroid[],
+  expected: number,
+  { floor = MIN_SAME_PERSON_THRESHOLD, ceiling = MAX_SAME_PERSON_THRESHOLD } = {},
+): number {
+  const cap = expectedCap(expected)
+  if (people.length >= cap) return SAME_PERSON_THRESHOLD
+  for (let t = ceiling; t > floor; t -= THRESHOLD_STEP) {
+    if (people.length + groupNewFaces(newFaces, people, t).newGroups.length <= cap) return t
+  }
+  return floor
 }
 
 function addTo(c: Cluster, face: FaceVector) {

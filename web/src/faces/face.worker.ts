@@ -4,7 +4,15 @@ import { computeSignature } from '../appearance/moments.ts'
 import type { ScannedBody } from '../appearance/storage.ts'
 import { ALIGNED_SIZE, normalize, SFACE_TEMPLATE, similarityTransform, toSfaceInput } from './align.ts'
 import { decodeYunet, paddedSize, toYunetInput } from './detect.ts'
-import { type Appearance, type FaceWorkerRequest, type FaceWorkerResponse, MAX_BODIES, MIN_BODY_PX, MIN_FACE_PX } from './protocol.ts'
+import {
+  type BodyScan,
+  type FaceWorkerRequest,
+  type FaceWorkerResponse,
+  MAX_BODIES,
+  MIN_BODY_PX,
+  MIN_FACE_PX,
+  type ScanParts,
+} from './protocol.ts'
 import type { ScannedFace } from './storage.ts'
 
 const SCORE_THRESHOLD = 0.8
@@ -15,30 +23,24 @@ ort.env.wasm.numThreads = 1
 ort.env.logLevel = 'error'
 
 type Backend = 'webgpu' | 'wasm'
-type Models = {
-  detector: ort.InferenceSession
-  recognizer: ort.InferenceSession
-  bodies: ort.InferenceSession
-  reid: ort.InferenceSession
-  backend: Backend
-}
+type FaceModels = { detector: ort.InferenceSession; recognizer: ort.InferenceSession; backend: Backend }
+type BodyModels = { bodies: ort.InferenceSession; reid: ort.InferenceSession }
 
-let models: Promise<Models> | null = null
+const options = (backend: Backend) => ({ executionProviders: [backend], logSeverityLevel: 3 as const })
 
-async function loadModels(): Promise<Models> {
+let faceModels: Promise<FaceModels> | null = null
+let bodyModels: Promise<BodyModels> | null = null
+
+async function loadFaceModels(): Promise<FaceModels> {
   const backends: Backend[] = 'gpu' in navigator ? ['webgpu', 'wasm'] : ['wasm']
   let lastError: unknown
   for (const backend of backends) {
     try {
-      const options = { executionProviders: [backend], logSeverityLevel: 3 as const }
-      const [detector, recognizer, bodies, reid] = await Promise.all([
-        ort.InferenceSession.create(`${MODELS}face_detection_yunet_2026may.onnx`, options),
-        ort.InferenceSession.create(`${MODELS}face_recognition_sface_2021dec.onnx`, options),
-        ort.InferenceSession.create(`${MODELS}object_detection_nanodet_2022nov.onnx`, options),
-        // WebGPU has no kernels for this graph's int8 ops, so it runs on WASM.
-        ort.InferenceSession.create(`${MODELS}person_reid_youtu_2021nov_int8.onnx`, { ...options, executionProviders: ['wasm'] }),
+      const [detector, recognizer] = await Promise.all([
+        ort.InferenceSession.create(`${MODELS}face_detection_yunet_2026may.onnx`, options(backend)),
+        ort.InferenceSession.create(`${MODELS}face_recognition_sface_2021dec.onnx`, options(backend)),
       ])
-      return { detector, recognizer, bodies, reid, backend }
+      return { detector, recognizer, backend }
     } catch (err) {
       lastError = err
     }
@@ -46,7 +48,17 @@ async function loadModels(): Promise<Models> {
   throw lastError
 }
 
-async function scan(image: Blob, models: Models, want: { faces: boolean; appearance: boolean }) {
+// Loaded only when outfits are wanted: about 30 MB more to download.
+async function loadBodyModels(backend: Backend): Promise<BodyModels> {
+  const [bodies, reid] = await Promise.all([
+    ort.InferenceSession.create(`${MODELS}object_detection_nanodet_2022nov.onnx`, options(backend)),
+    // WebGPU has no kernels for this graph's int8 ops, so it runs on WASM.
+    ort.InferenceSession.create(`${MODELS}person_reid_youtu_2021nov_int8.onnx`, options('wasm')),
+  ])
+  return { bodies, reid }
+}
+
+async function scan(image: Blob, models: FaceModels, body: BodyModels | null, want: ScanParts) {
   const bitmap = await createImageBitmap(image)
   try {
     const { width, height } = bitmap
@@ -55,14 +67,15 @@ async function scan(image: Blob, models: Models, want: { faces: boolean; appeara
     if (!ctx) throw new Error('No 2D context')
     ctx.drawImage(bitmap, 0, 0)
     const faces = want.faces ? await scanFaces(bitmap, ctx, models) : undefined
-    const appearance = want.appearance ? await scanAppearance(bitmap, ctx, models) : undefined
-    return { faces: faces?.faces, skippedSmall: faces?.skippedSmall ?? 0, appearance }
+    const signature = want.signature ? computeSignature(ctx.getImageData(0, 0, width, height).data, width, height) : undefined
+    const bodies = body ? await scanBodies(bitmap, body) : undefined
+    return { faces: faces?.faces, skippedSmall: faces?.skippedSmall ?? 0, signature, bodies }
   } finally {
     bitmap.close()
   }
 }
 
-async function scanFaces(bitmap: ImageBitmap, ctx: OffscreenCanvasRenderingContext2D, { detector, recognizer }: Models) {
+async function scanFaces(bitmap: ImageBitmap, ctx: OffscreenCanvasRenderingContext2D, { detector, recognizer }: FaceModels) {
   const { width, height } = bitmap
   const padded = paddedSize(width, height)
   const input = toYunetInput(ctx.getImageData(0, 0, width, height).data, width, height, padded)
@@ -94,9 +107,8 @@ async function scanFaces(bitmap: ImageBitmap, ctx: OffscreenCanvasRenderingConte
   return { faces, skippedSmall }
 }
 
-async function scanAppearance(bitmap: ImageBitmap, ctx: OffscreenCanvasRenderingContext2D, models: Models): Promise<Appearance> {
+async function scanBodies(bitmap: ImageBitmap, models: BodyModels): Promise<BodyScan> {
   const { width, height } = bitmap
-  const signature = computeSignature(ctx.getImageData(0, 0, width, height).data, width, height)
 
   const scale = NANODET_SIZE / Math.max(width, height)
   const square = new OffscreenCanvas(NANODET_SIZE, NANODET_SIZE)
@@ -131,19 +143,26 @@ async function scanAppearance(bitmap: ImageBitmap, ctx: OffscreenCanvasRendering
     const vector = normalize((await result[models.reid.outputNames[0]].getData()) as Float32Array)
     bodies.push({ box: d.box, score: d.score, vector })
   }
-  return { bodies, signature, skippedSmall }
+  return { bodies, skippedSmall }
 }
 
 self.onmessage = async (event: MessageEvent<FaceWorkerRequest>) => {
-  const { photoId, image, faces, appearance } = event.data
+  const { photoId, image, ...want } = event.data
   let response: FaceWorkerResponse
   try {
-    models ??= loadModels().catch((err) => {
-      models = null
+    faceModels ??= loadFaceModels().catch((err) => {
+      faceModels = null
       throw err
     })
-    const loaded = await models
-    response = { ok: true, photoId, backend: loaded.backend, ...(await scan(image, loaded, { faces, appearance })) }
+    const faces = await faceModels
+    if (want.bodies) {
+      bodyModels ??= loadBodyModels(faces.backend).catch((err) => {
+        bodyModels = null
+        throw err
+      })
+    }
+    const body = want.bodies ? await bodyModels : null
+    response = { ok: true, photoId, backend: faces.backend, ...(await scan(image, faces, body, want)) }
   } catch (err) {
     response = { ok: false, photoId, error: err instanceof Error ? err.name : 'Error' }
   }
