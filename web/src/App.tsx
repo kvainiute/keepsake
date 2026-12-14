@@ -2,8 +2,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { Analytics } from '@vercel/analytics/react'
 import { SpeedInsights } from '@vercel/speed-insights/react'
 import Billing from './Billing.tsx'
+import DropHint from './landing/DropHint.tsx'
+import Landing from './landing/Landing.tsx'
 import Library from './Library.tsx'
-import Login from './Login.tsx'
 
 type Health =
   | { state: 'loading' }
@@ -37,38 +38,42 @@ export default function App() {
       .catch(() => setHealth({ state: 'error' }))
   }, [])
 
+  const status = (
+    <div className="status">
+      <span className={`dot ${health.state === 'ok' ? 'ok' : health.state === 'error' ? 'bad' : ''}`} />
+      {health.state === 'loading' && 'Checking API…'}
+      {health.state === 'ok' && `API ok · region ${health.region} · v${health.version}`}
+      {health.state === 'error' && 'API not reachable'}
+    </div>
+  )
+
   return (
-    <main>
-      <h1>Keepsake</h1>
-      <p className="lead">
-        Personal photo albums for everyone who was there. Your photos never leave your laptop.
-      </p>
-
-      {auth.state === 'signed-out' && <Login onSignedIn={loadMe} />}
+    <>
+      {auth.state === 'signed-out' && <Landing onSignedIn={loadMe} status={status} />}
       {auth.state === 'signed-in' && (
-        <div className="card login">
-          <p>
-            Signed in as <strong>{auth.email}</strong>
-          </p>
-          <button type="button" onClick={signOut}>
-            Sign out
-          </button>
-        </div>
+        <main className="shell">
+          <header className="shell-bar">
+            <span className="wordmark">Keepsake</span>
+            <div className="shell-user">
+              <span className="hint">{auth.email}</span>
+              <button type="button" className="ghost" onClick={signOut}>
+                Sign out
+              </button>
+            </div>
+          </header>
+          <div className="shell-head">
+            <p className="eyebrow">Processed on this device</p>
+            <h1 className="display">Your library</h1>
+          </div>
+          <div className="shell-stack">
+            <Library Empty={DropHint} />
+            <Billing />
+          </div>
+          <footer className="foot">{status}</footer>
+        </main>
       )}
-      {auth.state === 'signed-in' && <Billing />}
-
-      <Library />
-
-      <div className="card">
-        <div className="status">
-          <span className={`dot ${health.state === 'ok' ? 'ok' : health.state === 'error' ? 'bad' : ''}`} />
-          {health.state === 'loading' && 'Checking API…'}
-          {health.state === 'ok' && `API ok · region ${health.region} · v${health.version}`}
-          {health.state === 'error' && 'API not reachable'}
-        </div>
-      </div>
       <Analytics />
       <SpeedInsights />
-    </main>
+    </>
   )
 }
