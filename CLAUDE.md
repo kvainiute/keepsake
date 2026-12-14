@@ -29,7 +29,8 @@ functions pinned to `fra1` (Frankfurt), Postgres on Neon (EU).
 2. Server code logs only through `server.privacy_logging.log_event`. No `print()`, no `logging`
    calls. A hook blocks these edits.
 3. The server stores only: user email, Stripe ids, entitlements, agent traces with pseudonymous
-   payloads.
+   payloads, login codes (code, email and IP only as HMACs keyed with `AUTH_SECRET`, purged after
+   24 h) and sessions (token only as a SHA-256 hash).
 4. Never commit images or `.env` files. A hook blocks these too.
 5. Any new code path that logs or sends data gets a canary test in `tests/test_privacy_logging.py`.
 
