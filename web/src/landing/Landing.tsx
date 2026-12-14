@@ -30,6 +30,7 @@ const SENT = [
   ['Stand-in labels', 'Like P3 and photo_142, when you plan an album'],
   ['Sign-in IP address', 'Only as a hash, deleted after 24 hours'],
   ['Page visits', 'Anonymous counts and load times, no cookies'],
+  ['Demo photos on this page', 'Loaded from Unsplash, which sees your IP address'],
 ]
 
 function Check() {
