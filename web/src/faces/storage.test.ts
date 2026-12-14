@@ -9,7 +9,11 @@ import {
   mergePeople,
   moveFace,
   renamePerson,
+  duplicateSuggestions,
+  getExpectedPeople,
+  markDifferentPeople,
   pendingScans,
+  setExpectedPeople,
   type ScannedFace,
   saveScan,
   unscannedPhotoIds,
@@ -60,10 +64,11 @@ describe('face storage', () => {
     expect(await saveScan(db, 'photo_1', [face(alice), face(bob)])).toEqual(['face_1', 'face_2'])
     await saveScan(db, 'photo_2', [])
     expect(await pendingScans(db)).toEqual([
-      { photoId: 'photo_1', faces: false, appearance: true },
-      { photoId: 'photo_2', faces: false, appearance: true },
-      { photoId: 'photo_3', faces: true, appearance: true },
+      { photoId: 'photo_1', faces: false, signature: true, bodies: false },
+      { photoId: 'photo_2', faces: false, signature: true, bodies: false },
+      { photoId: 'photo_3', faces: true, signature: true, bodies: false },
     ])
+    expect((await pendingScans(db, 'outfits')).map((p) => p.bodies)).toEqual([true, true, true])
     const stored = await listFaces(db)
     expect(stored.map((f) => [f.id, f.photoId, f.personId])).toEqual([
       ['face_1', 'photo_1', null],
@@ -152,6 +157,41 @@ describe('face storage', () => {
     expect(await saveScan(db, id, [face(alice)])).toEqual(['face_2'])
     await groupUnassignedFaces(db)
     expect((await listPeople(db)).map((p) => p.id)).toEqual(['P2'])
+  })
+
+  it('groups toward the user’s head count, allowing up to 10% over', async () => {
+    const crowd = (seed: number) => {
+      const r = rng(seed)
+      return Array.from({ length: 6 }, () => randomUnit(r)).flatMap((base) =>
+        Array.from({ length: 10 }, () => ({ ...face(base), vector: noisyCopy(base, 0.12, r) })),
+      )
+    }
+    const plain = await libraryWithPhotos(1)
+    await saveScan(plain, 'photo_1', crowd(31))
+    await groupUnassignedFaces(plain)
+    expect((await listPeople(plain)).length).toBeGreaterThan(6)
+
+    dbName += '-counted'
+    const counted = await libraryWithPhotos(1)
+    expect(await getExpectedPeople(counted)).toBeNull()
+    await setExpectedPeople(counted, 6)
+    expect(await getExpectedPeople(counted)).toBe(6)
+    await saveScan(counted, 'photo_1', crowd(31))
+    await groupUnassignedFaces(counted)
+    expect((await listPeople(counted)).length).toBeLessThanOrEqual(6)
+    await setExpectedPeople(counted, null)
+    expect(await getExpectedPeople(counted)).toBeNull()
+  })
+
+  it('suggests likely duplicate people until told they differ', async () => {
+    const db = await libraryWithPhotos(1)
+    await saveScan(db, 'photo_1', [face(alice), face(alice), face(bob)])
+    await groupUnassignedFaces(db, 0.999)
+    expect((await listPeople(db)).map((p) => p.id)).toEqual(['P1', 'P2', 'P3'])
+    const pairs = await duplicateSuggestions(db)
+    expect(pairs.map((p) => [p.a, p.b])).toEqual([['P1', 'P2']])
+    await markDifferentPeople(db, 'P2', 'P1')
+    expect(await duplicateSuggestions(db)).toEqual([])
   })
 
   it('upgrades a version 1 library in place', async () => {

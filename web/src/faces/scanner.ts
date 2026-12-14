@@ -1,7 +1,7 @@
-import { refreshSuggestions, saveAppearance } from '../appearance/storage.ts'
+import { refreshSuggestions, saveBodies, saveSignature } from '../appearance/storage.ts'
 import { getThumb } from '../library/storage.ts'
 import type { FaceWorkerRequest, FaceWorkerResponse } from './protocol.ts'
-import { groupUnassignedFaces, pendingScans, saveScan } from './storage.ts'
+import { groupUnassignedFaces, pendingScans, type ScanMode, saveScan } from './storage.ts'
 
 export type ScanProgress = {
   total: number
@@ -17,14 +17,17 @@ export type ScanProgress = {
 
 export type Detect = (request: FaceWorkerRequest) => Promise<FaceWorkerResponse>
 
-// Scans photos one at a time (the models already use the GPU or every WASM lane they get), groups
-// whatever faces are still without a person, then makes outfit and same-moment suggestions.
+// Scans photos one at a time (the models already use the GPU or every WASM lane they get) until done
+// or aborted, groups whatever faces are still without a person, then makes outfit and same-moment
+// suggestions.
 export async function scanLibrary(
   db: IDBDatabase,
   detect: Detect,
   onProgress: (p: ScanProgress) => void = () => {},
+  mode: ScanMode = 'faces',
+  signal?: AbortSignal,
 ): Promise<ScanProgress> {
-  const pending = await pendingScans(db)
+  const pending = await pendingScans(db, mode)
   const progress: ScanProgress = {
     total: pending.length,
     done: 0,
@@ -36,10 +39,11 @@ export async function scanLibrary(
     failed: 0,
   }
   onProgress({ ...progress })
-  for (const { photoId, faces, appearance } of pending) {
+  for (const { photoId, ...parts } of pending) {
+    if (signal?.aborted) break
     const image = await getThumb(db, photoId)
     const result: FaceWorkerResponse = image
-      ? await detect({ photoId, image, faces, appearance })
+      ? await detect({ photoId, image, ...parts })
       : { ok: false, photoId, error: 'NotFound' }
     if (result.ok) {
       if (result.faces) {
@@ -47,10 +51,11 @@ export async function scanLibrary(
         progress.faces += result.faces.length
         progress.skippedSmall += result.skippedSmall
       }
-      if (result.appearance) {
-        await saveAppearance(db, photoId, result.appearance.bodies, result.appearance.signature)
-        progress.bodies += result.appearance.bodies.length
-        progress.skippedSmallBodies += result.appearance.skippedSmall
+      if (result.signature) await saveSignature(db, photoId, result.signature)
+      if (result.bodies) {
+        await saveBodies(db, photoId, result.bodies.bodies)
+        progress.bodies += result.bodies.bodies.length
+        progress.skippedSmallBodies += result.bodies.skippedSmall
       }
       progress.backend = result.backend
     } else {

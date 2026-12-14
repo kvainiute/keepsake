@@ -20,15 +20,26 @@ export type BodyRecord = {
 }
 
 export type ScannedBody = Omit<BodyRecord, 'id' | 'photoId' | 'faceId'>
-export type AppearanceScan = { signature: ImageSignature; bodies: number }
+// `bodies` is null until the photo is scanned for outfits (faces-only mode skips that).
+export type AppearanceScan = { signature: ImageSignature; bodies: number | null }
 
-export async function saveAppearance(
-  db: IDBDatabase,
-  photoId: string,
-  bodies: ScannedBody[],
-  signature: ImageSignature,
-): Promise<string[]> {
+export async function saveSignature(db: IDBDatabase, photoId: string, signature: ImageSignature): Promise<void> {
+  const tx = db.transaction('appearanceScans', 'readwrite')
+  const store = tx.objectStore('appearanceScans')
+  const existing = await request<AppearanceScan | undefined>(store.get(photoId))
+  store.put({ signature, bodies: existing?.bodies ?? null } satisfies AppearanceScan, photoId)
+  await done(tx)
+}
+
+// Needs the photo's signature saved first.
+export async function saveBodies(db: IDBDatabase, photoId: string, bodies: ScannedBody[]): Promise<string[]> {
   const tx = db.transaction(['faces', 'bodies', 'appearanceScans', 'meta'], 'readwrite')
+  const scans = tx.objectStore('appearanceScans')
+  const scan = await request<AppearanceScan | undefined>(scans.get(photoId))
+  if (!scan) {
+    tx.abort()
+    throw new Error('No signature for this photo')
+  }
   const faces = await request<FaceRecord[]>(tx.objectStore('faces').index('photoId').getAll(photoId))
   const meta = tx.objectStore('meta')
   let n = (await request<number | undefined>(meta.get(NEXT_BODY_NUMBER))) ?? 1
@@ -36,7 +47,7 @@ export async function saveAppearance(
   const links = linkFacesToBodies(faces, records)
   for (const r of records) tx.objectStore('bodies').put({ ...r, faceId: links.get(r.id) ?? null })
   meta.put(n, NEXT_BODY_NUMBER)
-  tx.objectStore('appearanceScans').put({ signature, bodies: bodies.length } satisfies AppearanceScan, photoId)
+  scans.put({ ...scan, bodies: bodies.length } satisfies AppearanceScan, photoId)
   await done(tx)
   return records.map((r) => r.id)
 }

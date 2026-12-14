@@ -3,7 +3,16 @@ import { type BodyRecord, confirmPresence, listBodies, listPhotoPeople, refreshS
 import type { PhotoPersonRecord } from './appearance/suggestions.ts'
 import { BoxCrop } from './Crops.tsx'
 import { useThumbUrls } from './thumbs.ts'
-import { type FaceRecord, listFaces, listPeople, type PersonRecord } from './faces/storage.ts'
+import type { DuplicatePair } from './faces/duplicates.ts'
+import {
+  duplicateSuggestions,
+  type FaceRecord,
+  listFaces,
+  listPeople,
+  markDifferentPeople,
+  mergePeople,
+  type PersonRecord,
+} from './faces/storage.ts'
 import type { PhotoRecord } from './library/storage.ts'
 
 type Props = { db: IDBDatabase; photos: PhotoRecord[]; revision: number; onChange: () => void }
@@ -16,13 +25,15 @@ export default function Suggestions({ db, photos, revision, onChange }: Props) {
   const [people, setPeople] = useState<PersonRecord[]>([])
   const [faces, setFaces] = useState<FaceRecord[]>([])
   const [bodies, setBodies] = useState<BodyRecord[]>([])
+  const [duplicates, setDuplicates] = useState<DuplicatePair[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const thumbs = useThumbUrls(db)
 
   const reload = useCallback(
     () =>
-      Promise.all([listPhotoPeople(db), listPeople(db), listFaces(db), listBodies(db)]).then(([r, p, f, b]) => {
+      Promise.all([listPhotoPeople(db), listPeople(db), listFaces(db), listBodies(db), duplicateSuggestions(db)]).then(([r, p, f, b, d]) => {
+        setDuplicates(d)
         setQueue(r.filter((x) => x.status === 'suggested').sort((a, b2) => b2.score - a.score))
         setPeople(p)
         setFaces(f)
@@ -36,6 +47,65 @@ export default function Suggestions({ db, photos, revision, onChange }: Props) {
   }, [reload, revision])
 
   const photoById = useMemo(() => new Map(photos.map((p) => [p.id, p])), [photos])
+
+  async function run(fn: () => Promise<unknown>) {
+    setBusy(true)
+    setError('')
+    try {
+      await fn()
+    } catch {
+      setError('That answer could not be saved.')
+    }
+    setBusy(false)
+    onChange()
+  }
+
+  const nameOf = (id: string) => people.find((p) => p.id === id)?.name || id
+  const faceCrop = (personId: string) => {
+    const f = faces.find((x) => x.personId === personId)
+    return f && <BoxCrop box={f.box} photo={photoById.get(f.photoId)} url={thumbs(f.photoId)} width={96} label={nameOf(personId)} round />
+  }
+
+  const pair = duplicates[0]
+  if (pair) {
+    const total = duplicates.length + queue.length
+    return (
+      <section className="card suggestions" aria-label="Suggestions">
+        <div className="library-bar">
+          <h2>Same person?</h2>
+          <span className="hint">{total} to review</span>
+        </div>
+        <p className="hint">These two groups of faces look alike. Joining them keeps any name either has.</p>
+        <div className="suggestion">
+          {[pair.a, pair.b].map((id) => (
+            <figure key={id}>
+              {faceCrop(id)}
+              <figcaption className="person-name">{nameOf(id)}</figcaption>
+            </figure>
+          ))}
+        </div>
+        <div className="answer">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              run(async () => {
+                await mergePeople(db, pair.a, pair.b)
+                await refreshSuggestions(db)
+              })
+            }
+          >
+            Same person
+          </button>
+          <button type="button" className="ghost" disabled={busy} onClick={() => run(() => markDifferentPeople(db, pair.a, pair.b))}>
+            Different people
+          </button>
+        </div>
+        {error && <p className="error">{error}</p>}
+      </section>
+    )
+  }
+
   const current = queue[0]
   if (!current) return null
 
@@ -45,22 +115,15 @@ export default function Suggestions({ db, photos, revision, onChange }: Props) {
   const body = current.bodyId ? bodies.find((b) => b.id === current.bodyId) : undefined
   const sample = faces.find((f) => f.personId === current.personId)
 
-  async function answer(yes: boolean) {
-    setBusy(true)
-    setError('')
-    try {
+  const answer = (yes: boolean) =>
+    run(async () => {
       if (yes) {
         await confirmPresence(db, current.photoId, current.personId)
         await refreshSuggestions(db)
       } else {
         await rejectPresence(db, current.photoId, current.personId)
       }
-    } catch {
-      setError('That answer could not be saved.')
-    }
-    setBusy(false)
-    onChange()
-  }
+    })
 
   return (
     <section className="card suggestions" aria-label="Suggestions">

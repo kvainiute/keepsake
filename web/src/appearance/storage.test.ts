@@ -10,9 +10,15 @@ import {
   listPhotoPeople,
   refreshSuggestions,
   rejectPresence,
-  saveAppearance,
+  saveBodies,
+  saveSignature,
   type ScannedBody,
 } from './storage.ts'
+
+async function saveAppearance(db: IDBDatabase, photoId: string, bodies: ScannedBody[], signature: ImageSignature) {
+  await saveSignature(db, photoId, signature)
+  return saveBodies(db, photoId, bodies)
+}
 
 let dbName: string
 let n = 0

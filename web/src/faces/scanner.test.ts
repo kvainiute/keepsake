@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto'
 import { describe, expect, it } from 'vitest'
 import { addPhoto, openLibrary } from '../library/storage.ts'
+import type { FaceWorkerRequest } from './protocol.ts'
 import { type Detect, type ScanProgress, scanLibrary } from './scanner.ts'
 import { listFaces, listPeople } from './storage.ts'
 import { noisyCopy, randomUnit, rng } from './vectors.test-helpers.ts'
@@ -28,7 +29,7 @@ describe('scanLibrary', () => {
       vector: noisyCopy(someone, 0.05, rand),
     })
     const seen: string[] = []
-    const detect: Detect = async ({ photoId }) => {
+    const detect: Detect = async ({ photoId, bodies }) => {
       seen.push(photoId)
       return photoId === 'photo_3'
         ? { ok: false, photoId, error: 'Error' }
@@ -38,7 +39,8 @@ describe('scanLibrary', () => {
             backend: 'wasm',
             faces: [face()],
             skippedSmall: 1,
-            appearance: { bodies: [], signature: { grey: new Float32Array(72), colors: new Float32Array(48) }, skippedSmall: 0 },
+            signature: { grey: new Float32Array(72), colors: new Float32Array(48) },
+            bodies: bodies ? { bodies: [], skippedSmall: 0 } : undefined,
           }
     }
     const updates: ScanProgress[] = []
@@ -62,5 +64,53 @@ describe('scanLibrary', () => {
     seen.length = 0
     await scanLibrary(db, detect)
     expect(seen).toEqual(['photo_3'])
+
+    const asked: FaceWorkerRequest[] = []
+    await scanLibrary(
+      db,
+      async (req) => {
+        asked.push(req)
+        return detect(req.photoId === 'photo_3' ? { ...req, photoId: 'photo_1' } : req).then((r) => ({ ...r, photoId: req.photoId }))
+      },
+      undefined,
+      'outfits',
+    )
+    expect(asked.map(({ photoId, faces, signature, bodies }) => ({ photoId, faces, signature, bodies }))).toEqual([
+      { photoId: 'photo_1', faces: false, signature: false, bodies: true },
+      { photoId: 'photo_2', faces: false, signature: false, bodies: true },
+      { photoId: 'photo_3', faces: true, signature: true, bodies: true },
+    ])
+    expect(await scanLibrary(db, detect, undefined, 'outfits')).toMatchObject({ total: 0 })
+  })
+  it('stops between photos when aborted and still groups what it scanned', async () => {
+    const db = await openLibrary('test-scanner-abort')
+    for (const hash of ['a', 'b', 'c']) {
+      await addPhoto(db, {
+        contentHash: hash,
+        takenAt: '2024-06-01T10:00:00',
+        width: 10,
+        height: 10,
+        thumb: new Uint8Array([hash.charCodeAt(0)]).buffer,
+        thumbWidth: 10,
+        thumbHeight: 10,
+      })
+    }
+    const stop = new AbortController()
+    const rand = rng(2)
+    const detect: Detect = async ({ photoId }) => {
+      stop.abort()
+      return {
+        ok: true,
+        photoId,
+        backend: 'wasm',
+        faces: [{ box: { x: 0, y: 0, w: 30, h: 30 }, landmarks: [], score: 0.9, vector: randomUnit(rand) }],
+        skippedSmall: 0,
+        signature: { grey: new Float32Array(72), colors: new Float32Array(48) },
+      }
+    }
+
+    expect(await scanLibrary(db, detect, undefined, 'faces', stop.signal)).toMatchObject({ total: 3, done: 1 })
+    expect((await listPeople(db)).length).toBe(1)
+    expect(await scanLibrary(db, detect)).toMatchObject({ total: 2 })
   })
 })
