@@ -65,5 +65,6 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   } catch (err) {
     response = { ok: false, error: err instanceof Error ? err.name : 'Error' }
   }
-  self.postMessage(response, { transfer: response.ok ? [response.photo.thumb] : [] })
+  const transfer = response.ok ? [response.photo.thumb, ...(response.photo.largeImage ? [response.photo.largeImage] : [])] : []
+  self.postMessage(response, { transfer })
 }

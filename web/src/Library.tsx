@@ -2,7 +2,48 @@ import { type ComponentType, type DragEvent, useCallback, useEffect, useRef, use
 import { photosFromDrop } from './library/drop.ts'
 import { createWorkerPool, defaultWorkerCount, type ImportProgress, importPhotos } from './library/importer.ts'
 import { hasDirectoryPicker, photosFromFileList, pickFolderWithFsAccess } from './library/picker.ts'
+import { useLargeUrls } from './thumbs.ts'
+import ActionBar from './ActionBar.tsx'
+import Drawer from './Drawer.tsx'
+import { animateDrawerClosed } from './drawerControl.ts'
+import { createFaceWorker, type ScanProgress, scanLibrary } from './faces/scanner.ts'
+import {
+  getExpectedPeople,
+  getScanMode,
+  listPeople,
+  setExpectedPeople,
+  setScanMode,
+  unscannedPhotoIds,
+} from './faces/storage.ts'
+import People from './People.tsx'
+import PhotoPeople from './PhotoPeople.tsx'
+import ScanOptions, { type ScanStatus } from './ScanOptions.tsx'
+import ScanStep from './ScanStep.tsx'
+import Stepper from './Stepper.tsx'
+import Suggestions from './Suggestions.tsx'
 import { addPhoto, clearLibrary, getThumb, listPhotos, openLibrary, type PhotoRecord } from './library/storage.ts'
+
+type Step = 'photos' | 'options' | 'scan' | 'results'
+
+const STEPS: { id: Step; label: string }[] = [
+  { id: 'photos', label: 'Photos' },
+  { id: 'options', label: 'Options' },
+  { id: 'scan', label: 'Finding people' },
+  { id: 'results', label: 'Results' },
+]
+
+const NO_STATUS: ScanStatus = { pending: { faces: 0, outfits: 0 }, mode: null, expected: null, people: 0 }
+
+async function loadStatus(db: IDBDatabase): Promise<ScanStatus> {
+  const [faces, outfits, mode, expected, people] = await Promise.all([
+    unscannedPhotoIds(db, 'faces'),
+    unscannedPhotoIds(db, 'outfits'),
+    getScanMode(db),
+    getExpectedPeople(db),
+    listPeople(db),
+  ])
+  return { pending: { faces: faces.length, outfits: outfits.length }, mode, expected, people: people.length }
+}
 
 export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () => void }> } = {}) {
   const [db, setDb] = useState<IDBDatabase | null>(null)
@@ -10,26 +51,43 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
   const [progress, setProgress] = useState<ImportProgress | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [revision, setRevision] = useState(0)
+  const [open, setOpen] = useState<{ kind: 'photo' | 'person'; id: string } | null>(null)
+  const onChange = useCallback(() => setRevision((r) => r + 1), [])
   const [dragging, setDragging] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+  const [step, setStep] = useState<Step | null>(null)
+  const [status, setStatus] = useState<ScanStatus>(NO_STATUS)
+  const [scan, setScan] = useState<ScanProgress | null>(null)
+  const [scanError, setScanError] = useState('')
+  const [stopper, setStopper] = useState<AbortController | null>(null)
 
   useEffect(() => {
     let opened: IDBDatabase | undefined
     openLibrary()
       .then(async (d) => {
         opened = d
+        const [list, st] = await Promise.all([listPhotos(d), loadStatus(d)])
         setDb(d)
-        setPhotos(await listPhotos(d))
+        setPhotos(list)
+        setStatus(st)
+        const scanned = st.mode !== null && st.pending[st.mode] === 0 && st.people > 0
+        setStep(list.length === 0 ? 'photos' : scanned ? 'results' : 'options')
       })
       .catch(() => setError('Could not open the local library in this browser.'))
     return () => opened?.close()
   }, [])
+
+  useEffect(() => {
+    if (db) void loadStatus(db).then(setStatus)
+  }, [db, photos, revision])
 
   const runImport = useCallback(
     async (files: File[]) => {
       if (!db || files.length === 0) return
       setBusy(true)
       setError('')
+      setStep('photos')
       const size = defaultWorkerCount()
       const pool = createWorkerPool(size)
       try {
@@ -48,6 +106,45 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
     [db],
   )
 
+  async function findPeople() {
+    if (!db || !status.mode) return
+    const stop = new AbortController()
+    setStopper(stop)
+    setScan(null)
+    setScanError('')
+    setStep('scan')
+    const worker = createFaceWorker()
+    let failedAll = false
+    try {
+      const result = await scanLibrary(db, worker.detect, setScan, status.mode, stop.signal)
+      failedAll = result.failed > 0 && result.failed === result.total
+      if (failedAll) setScanError('Could not run face detection in this browser.')
+    } catch {
+      failedAll = true
+      setScanError('Face grouping stopped unexpectedly.')
+    } finally {
+      worker.dispose()
+      setStopper(null)
+      onChange()
+    }
+    if (!failedAll) setStep('results')
+  }
+
+  async function saveOption(fn: () => Promise<unknown>) {
+    if (!db) return
+    try {
+      await fn()
+    } catch {
+      setError('That change could not be saved.')
+    }
+    onChange()
+  }
+
+  const selected = open?.kind === 'photo' ? open.id : null
+  const selectedPhoto = photos.find((p) => p.id === selected)
+  const closeDrawer = useCallback(() => setOpen(null), [])
+  const openPerson = useCallback((id: string | null) => setOpen(id ? { kind: 'person', id } : null), [])
+
   async function choose() {
     if (!hasDirectoryPicker()) {
       inputRef.current?.click()
@@ -62,7 +159,7 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
   }
 
   function onDragOver(e: DragEvent) {
-    if (!e.dataTransfer.types.includes('Files')) return
+    if (step !== 'photos' || !e.dataTransfer.types.includes('Files')) return
     e.preventDefault()
     setDragging(true)
   }
@@ -81,67 +178,171 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
   async function clear() {
     if (!db || !window.confirm('Remove all photos from this browser’s library? Your original files are not touched.')) return
     await clearLibrary(db)
+    setOpen(null)
     setPhotos([])
     setProgress(null)
+    setStep('photos')
+    onChange()
+  }
+
+  const scanning = stopper !== null
+  const reachable: Record<Step, boolean> = {
+    photos: !scanning,
+    options: !scanning && !busy && photos.length > 0,
+    scan: false,
+    results: !scanning && !busy && status.people > 0,
+  }
+  const current = step ?? 'photos'
+  const scanned = status.mode !== null && status.pending[status.mode] === 0 && status.people > 0
+  const details: Record<Step, string> = {
+    photos: busy && progress ? `Adding ${progress.done} of ${progress.total}` : photos.length > 0 ? `${photos.length} photos` : 'Add a folder',
+    options: status.mode
+      ? `${status.mode === 'faces' ? 'Faces only' : 'Faces + outfits'}${status.expected ? ` · about ${status.expected}` : ''}`
+      : 'Choose how',
+    scan: scanning && scan ? `${scan.done} of ${scan.total}` : scanned ? 'Done' : 'Not yet',
+    results: status.people > 0 ? `${status.people} people` : 'Not yet',
   }
 
   return (
-    <section
-      className={`card library${dragging ? ' is-dragging' : ''}${photos.length === 0 ? ' is-empty' : ''}`}
-      onDragOver={onDragOver}
-      onDragLeave={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false)
-      }}
-      onDrop={onDrop}
-    >
-      <div className="library-bar">
-        <h2>Library</h2>
-        <span className="hint">{photos.length} photos</span>
-        <button type="button" onClick={choose} disabled={!db || busy}>
-          {busy ? 'Importing…' : 'Add a folder'}
-        </button>
-        {photos.length > 0 && (
-          <button type="button" className="link" onClick={clear} disabled={busy}>
-            Clear
+    <div className="flow">
+      <Stepper
+        current={current}
+        busy={busy || scanning}
+        progress={current === 'scan' && scan && scan.total > 0 ? scan.done / scan.total : 0}
+        onSelect={(id) => setStep(id as Step)}
+        steps={STEPS.map((s) => ({ ...s, detail: details[s.id], reachable: reachable[s.id] }))}
+      />
+
+      {current === 'photos' && (
+        <section
+          className={`card library${dragging ? ' is-dragging' : ''}${photos.length === 0 ? ' is-empty' : ''}`}
+          onDragOver={onDragOver}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false)
+          }}
+          onDrop={onDrop}
+        >
+          <div className="library-bar">
+            <h2>Your photos</h2>
+            <span className="hint">{photos.length} photos</span>
+            <button type="button" className={photos.length > 0 ? 'ghost' : undefined} onClick={choose} disabled={!db || busy}>
+              {busy ? 'Importing…' : photos.length > 0 ? 'Add more' : 'Add a folder'}
+            </button>
+            {photos.length > 0 && (
+              <button type="button" className="link" onClick={clear} disabled={busy}>
+                Clear
+              </button>
+            )}
+            <input
+              ref={(el) => {
+                inputRef.current = el
+                el?.setAttribute('webkitdirectory', '')
+              }}
+              type="file"
+              multiple
+              hidden
+              onChange={(e) => {
+                const files = photosFromFileList(e.currentTarget.files)
+                e.currentTarget.value = ''
+                void runImport(files)
+              }}
+            />
+          </div>
+          <p className="hint">Photos are read and stored only in this browser on this device.</p>
+          {progress && (
+            <p className="hint">
+              {progress.done} / {progress.total} processed · {progress.added} added
+              {progress.duplicates > 0 && ` · ${progress.duplicates} already in library`}
+              {progress.failed > 0 && ` · ${progress.failed} could not be read`}
+            </p>
+          )}
+          {error && <p className="error">{error}</p>}
+          {photos.length === 0 && !busy && Empty && <Empty choose={choose} />}
+          {db && photos.length > 0 && (
+            <ul className="grid">
+              {photos.map((p) => (
+                <Thumb key={p.id} db={db} photo={p} />
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+      {current === 'photos' && photos.length > 0 && (
+        <ActionBar
+          title={busy ? `Adding photos… ${progress ? `${progress.done} of ${progress.total}` : ''}` : `${photos.length} photos ready`}
+          detail={busy ? 'You can continue once they are in.' : 'Next, choose how to find the people in them.'}
+        >
+          <button type="button" onClick={() => setStep('options')} disabled={busy}>
+            Continue
           </button>
-        )}
-        <input
-          ref={(el) => {
-            inputRef.current = el
-            el?.setAttribute('webkitdirectory', '')
-          }}
-          type="file"
-          multiple
-          hidden
-          onChange={(e) => {
-            const files = photosFromFileList(e.currentTarget.files)
-            e.currentTarget.value = ''
-            void runImport(files)
-          }}
+        </ActionBar>
+      )}
+
+      {current === 'options' && db && (
+        <ScanOptions
+          status={status}
+          photoCount={photos.length}
+          onMode={(m) => saveOption(() => setScanMode(db, m))}
+          onExpected={(n) => saveOption(() => setExpectedPeople(db, n))}
+          onStart={findPeople}
+          onResults={() => setStep('results')}
+          onBack={() => setStep('photos')}
         />
-      </div>
-      <p className="hint">Photos are read and stored only in this browser on this device.</p>
-      {progress && (
-        <p className="hint">
-          {progress.done} / {progress.total} processed · {progress.added} added
-          {progress.duplicates > 0 && ` · ${progress.duplicates} already in library`}
-          {progress.failed > 0 && ` · ${progress.failed} could not be read`}
-        </p>
       )}
-      {error && <p className="error">{error}</p>}
-      {photos.length === 0 && !busy && Empty && <Empty choose={choose} />}
-      {db && photos.length > 0 && (
-        <ul className="grid">
-          {photos.map((p) => (
-            <Thumb key={p.id} db={db} photo={p} />
-          ))}
-        </ul>
+
+      {current === 'scan' && db && (
+        <ScanStep db={db} photos={photos} progress={scan} error={scanError} onStop={() => stopper?.abort()} />
       )}
-    </section>
+
+      {current === 'results' && db && (
+        <>
+          <Suggestions db={db} photos={photos} revision={revision} onChange={onChange} />
+          <People
+            db={db}
+            photos={photos}
+            revision={revision}
+            onChange={onChange}
+            open={open?.kind === 'person' ? open.id : null}
+            onOpen={openPerson}
+          />
+          <section className="card library">
+            <div className="library-bar">
+              <h2>Photos</h2>
+              <span className="hint">Choose a photo to see who is in it</span>
+            </div>
+            <ul className="grid">
+              {photos.map((p) => (
+                <Thumb
+                  key={p.id}
+                  db={db}
+                  photo={p}
+                  selected={p.id === selected}
+                  onSelect={() => (p.id === selected ? animateDrawerClosed() : setOpen({ kind: 'photo', id: p.id }))}
+                />
+              ))}
+            </ul>
+          </section>
+          {selectedPhoto && (
+            <Drawer title={selectedPhoto.id} detail={selectedPhoto.takenAt.replace('T', ' ')} onClose={closeDrawer}>
+              <SelectedPhoto db={db} photo={selectedPhoto} photos={photos} revision={revision} onChange={onChange} />
+            </Drawer>
+          )}
+        </>
+      )}
+    </div>
   )
 }
 
-function Thumb({ db, photo }: { db: IDBDatabase; photo: PhotoRecord }) {
+type SelectedProps = { db: IDBDatabase; photo: PhotoRecord; photos: PhotoRecord[]; revision: number; onChange: () => void }
+
+function SelectedPhoto(props: SelectedProps) {
+  const large = useLargeUrls(props.db)
+  return <PhotoPeople {...props} url={large(props.photo.id)} />
+}
+
+type ThumbProps = { db: IDBDatabase; photo: PhotoRecord; selected?: boolean; onSelect?: () => void }
+
+function Thumb({ db, photo, selected = false, onSelect }: ThumbProps) {
   const [url, setUrl] = useState<string>()
 
   useEffect(() => {
@@ -159,8 +360,14 @@ function Thumb({ db, photo }: { db: IDBDatabase; photo: PhotoRecord }) {
   }, [db, photo.id])
 
   return (
-    <li title={`${photo.id} · ${photo.takenAt.replace('T', ' ')}`}>
-      {url && <img src={url} alt={photo.id} width={photo.thumbWidth} height={photo.thumbHeight} />}
+    <li title={`${photo.id} · ${photo.takenAt.replace('T', ' ')}`} className={selected ? 'selected' : undefined}>
+      {onSelect ? (
+        <button type="button" aria-pressed={selected} aria-label={`Who is in ${photo.id}`} onClick={onSelect}>
+          {url && <img src={url} alt={photo.id} width={photo.thumbWidth} height={photo.thumbHeight} />}
+        </button>
+      ) : (
+        url && <img src={url} alt={photo.id} width={photo.thumbWidth} height={photo.thumbHeight} />
+      )}
     </li>
   )
 }

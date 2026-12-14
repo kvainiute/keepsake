@@ -21,21 +21,23 @@ describe('fitWithin', () => {
 })
 
 describe('processPhoto', () => {
-  it('decodes straight to thumbnail size and returns a metadata-free thumbnail', async () => {
+  it('decodes at scan size and returns a metadata-free thumbnail and scan copy', async () => {
     const original = fakeJpeg({ dateTimeOriginal: '2024:06:01 14:03:22', width: 4032, height: 3024 })
     const file = new File([original], 'IMG_0001.jpg', { type: 'image/jpeg' })
     const { codec, close } = fakeCodec(4032, 3024)
 
     const photo = await processPhoto(file, codec)
 
-    expect(codec.decode).toHaveBeenCalledWith(file, { size: { width: 512, height: 384 }, orientation: 1 })
+    expect(codec.decode).toHaveBeenCalledWith(file, { size: { width: 1600, height: 1200 }, orientation: 1 })
     expect(photo).toMatchObject({ width: 4032, height: 3024, takenAt: '2024-06-01T14:03:22' })
     expect(photo.contentHash).toMatch(/^[0-9a-f]{64}$/)
     expect(Math.max(photo.thumbWidth, photo.thumbHeight)).toBe(THUMB_MAX_EDGE)
     expect(codec.encodeJpeg).toHaveBeenCalledWith(expect.anything(), 512, 384)
-    const thumb = new Uint8Array(photo.thumb)
-    expect(containsAscii(thumb, 'Exif')).toBe(false)
-    expect(containsAscii(thumb, 'encoder leaked this')).toBe(false)
+    expect(codec.encodeJpeg).toHaveBeenCalledWith(expect.anything(), 1600, 1200)
+    for (const bytes of [new Uint8Array(photo.thumb), new Uint8Array(photo.largeImage as ArrayBuffer)]) {
+      expect(containsAscii(bytes, 'Exif')).toBe(false)
+      expect(containsAscii(bytes, 'encoder leaked this')).toBe(false)
+    }
     expect(JSON.stringify(photo)).not.toContain('IMG_0001')
     expect(close).toHaveBeenCalledOnce()
   })
@@ -46,7 +48,7 @@ describe('processPhoto', () => {
 
     const photo = await processPhoto(file, codec)
 
-    expect(codec.decode).toHaveBeenCalledWith(file, { size: { width: 341, height: 512 }, orientation: 6 })
+    expect(codec.decode).toHaveBeenCalledWith(file, { size: { width: 1067, height: 1600 }, orientation: 6 })
     expect(photo).toMatchObject({ width: 5504, height: 8256, thumbWidth: 341, thumbHeight: 512 })
   })
 
@@ -58,6 +60,16 @@ describe('processPhoto', () => {
 
     expect(codec.decode).toHaveBeenCalledWith(file, undefined)
     expect(photo).toMatchObject({ width: 2000, height: 1000, thumbWidth: 512, thumbHeight: 256 })
+  })
+
+  it('keeps no scan copy for photos no bigger than a thumbnail', async () => {
+    const file = new File([fakeJpeg({ width: 400, height: 300 })], 's.jpg')
+    const { codec } = fakeCodec(400, 300)
+
+    const photo = await processPhoto(file, codec)
+
+    expect(codec.encodeJpeg).toHaveBeenCalledOnce()
+    expect(photo.largeImage).toBeUndefined()
   })
 
   it('falls back to the file modification time and hashes by content', async () => {

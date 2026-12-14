@@ -1,7 +1,8 @@
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { ProcessedPhoto } from './process.ts'
-import { addPhoto, clearLibrary, getThumb, listPhotos, openLibrary } from './storage.ts'
+import { addPhoto, clearLibrary, getLargeImage, getThumb, listPhotos, openLibrary } from './storage.ts'
+import { saveScan } from '../faces/storage.ts'
 
 let dbName: string
 let n = 0
@@ -32,6 +33,23 @@ describe('library storage', () => {
     expect(listed.map((p) => p.id)).toEqual(['photo_2', 'photo_1'])
     expect(listed[0]).not.toHaveProperty('thumb')
     expect(JSON.stringify(listed)).not.toMatch(/contentHash|"a"|"b"/)
+    db.close()
+  })
+
+  it('keeps the large copy after the face scan, until the library is cleared', async () => {
+    const db = await openLibrary(dbName)
+    const { id } = await addPhoto(db, { ...photo('a', '2024-06-01T10:00:00'), largeImage: new Uint8Array([0xff, 0xd8, 1, 0xff, 0xd9]).buffer })
+    const { id: other } = await addPhoto(db, photo('b', '2024-06-01T11:00:00'))
+
+    expect(await getLargeImage(db, id)).toBeInstanceOf(Blob)
+    expect(await getLargeImage(db, other)).toBeUndefined()
+    await saveScan(db, id, [])
+    expect(await getLargeImage(db, id)).toBeInstanceOf(Blob)
+    expect(await getThumb(db, id)).toBeInstanceOf(Blob)
+
+    const { id: third } = await addPhoto(db, { ...photo('c', '2024-06-01T12:00:00'), largeImage: new Uint8Array([1]).buffer })
+    await clearLibrary(db)
+    expect(await getLargeImage(db, third)).toBeUndefined()
     db.close()
   })
 
@@ -95,6 +113,26 @@ describe('library storage', () => {
     expect(await listPhotos(db)).toEqual([])
     expect(await getThumb(db, 'photo_1')).toBeUndefined()
     expect(await addPhoto(db, photo('a', '2024-06-01T10:00:00'))).toEqual({ id: 'photo_2', added: true })
+    db.close()
+  })
+
+  it('repairs a version 4 library made before the large-copy stores settled', async () => {
+    const old = await new Promise<IDBDatabase>((resolve) => {
+      const req = indexedDB.open(dbName, 4)
+      req.onupgradeneeded = () => {
+        const db = req.result
+        db.createObjectStore('photos', { keyPath: 'id' }).createIndex('takenAt', 'takenAt')
+        for (const name of ['hashes', 'meta']) db.createObjectStore(name)
+        for (const name of ['thumbs', 'scanImages']) db.createObjectStore(name, { keyPath: 'id' })
+      }
+      req.onsuccess = () => resolve(req.result)
+    })
+    old.close()
+
+    const db = await openLibrary(dbName)
+    expect([...db.objectStoreNames]).not.toContain('scanImages')
+    const { id } = await addPhoto(db, { ...photo('a', '2024-06-01T10:00:00'), largeImage: new Uint8Array([1]).buffer })
+    expect(await getLargeImage(db, id)).toBeInstanceOf(Blob)
     db.close()
   })
 })
