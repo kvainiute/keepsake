@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Face models, fetched at build time by scripts/fetch-models.mjs
+public/models/

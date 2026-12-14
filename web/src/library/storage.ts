@@ -1,7 +1,7 @@
 import type { ProcessedPhoto } from './process.ts'
 
 const DB_NAME = 'keepsake-library'
-const DB_VERSION = 1
+const DB_VERSION = 2
 const NEXT_PHOTO_NUMBER = 'nextPhotoNumber'
 const DEDUP_KEY = 'dedupKey'
 
@@ -19,15 +19,28 @@ type ThumbRecord = { id: string; bytes: ArrayBuffer }
 
 export function openLibrary(name = DB_NAME): Promise<IDBDatabase> {
   const open = indexedDB.open(name, DB_VERSION)
-  open.onupgradeneeded = () => {
+  open.onupgradeneeded = (event) => {
     const db = open.result
-    const photos = db.createObjectStore('photos', { keyPath: 'id' })
-    photos.createIndex('takenAt', 'takenAt')
-    db.createObjectStore('hashes')
-    db.createObjectStore('thumbs', { keyPath: 'id' })
-    db.createObjectStore('meta')
+    if (event.oldVersion < 1) {
+      const photos = db.createObjectStore('photos', { keyPath: 'id' })
+      photos.createIndex('takenAt', 'takenAt')
+      db.createObjectStore('hashes')
+      db.createObjectStore('thumbs', { keyPath: 'id' })
+      db.createObjectStore('meta')
+    }
+    if (event.oldVersion < 2) {
+      const faces = db.createObjectStore('faces', { keyPath: 'id' })
+      faces.createIndex('personId', 'personId')
+      faces.createIndex('photoId', 'photoId')
+      db.createObjectStore('people', { keyPath: 'id' })
+      db.createObjectStore('faceScans')
+    }
   }
-  return request(open)
+  return request(open).then((db) => {
+    // Lets a tab running newer code upgrade the schema instead of waiting on this connection.
+    db.onversionchange = () => db.close()
+    return db
+  })
 }
 
 export async function addPhoto(db: IDBDatabase, photo: ProcessedPhoto): Promise<{ id: string; added: boolean }> {
@@ -65,12 +78,11 @@ export async function getThumb(db: IDBDatabase, id: string): Promise<Blob | unde
   return record && new Blob([record.bytes], { type: 'image/jpeg' })
 }
 
-// Keeps the id counter so a cleared-then-reimported photo never reuses an old pseudonym.
+// Keeps the id counters so a cleared-then-reimported photo or person never reuses an old pseudonym.
 export async function clearLibrary(db: IDBDatabase): Promise<void> {
-  const tx = db.transaction(['photos', 'hashes', 'thumbs'], 'readwrite')
-  tx.objectStore('photos').clear()
-  tx.objectStore('hashes').clear()
-  tx.objectStore('thumbs').clear()
+  const stores = ['photos', 'hashes', 'thumbs', 'faces', 'people', 'faceScans']
+  const tx = db.transaction(stores, 'readwrite')
+  for (const store of stores) tx.objectStore(store).clear()
   await done(tx)
 }
 
@@ -100,14 +112,14 @@ async function loadDedupKey(db: IDBDatabase): Promise<CryptoKey> {
   return crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
 }
 
-function request<T>(req: IDBRequest<T>): Promise<T> {
+export function request<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => reject(req.error)
   })
 }
 
-function done(tx: IDBTransaction): Promise<void> {
+export function done(tx: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve()
     tx.onerror = () => reject(tx.error)

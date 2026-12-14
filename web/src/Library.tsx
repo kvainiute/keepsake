@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createWorkerPool, defaultWorkerCount, type ImportProgress, importPhotos } from './library/importer.ts'
 import { hasDirectoryPicker, photosFromFileList, pickFolderWithFsAccess } from './library/picker.ts'
+import People from './People.tsx'
 import { addPhoto, clearLibrary, getThumb, listPhotos, openLibrary, type PhotoRecord } from './library/storage.ts'
 
 export default function Library() {
@@ -67,50 +68,53 @@ export default function Library() {
   }
 
   return (
-    <section className="card library">
-      <div className="library-bar">
-        <h2>Library</h2>
-        <span className="hint">{photos.length} photos</span>
-        <button type="button" onClick={choose} disabled={!db || busy}>
-          {busy ? 'Importing…' : 'Add a folder'}
-        </button>
-        {photos.length > 0 && (
-          <button type="button" className="link" onClick={clear} disabled={busy}>
-            Clear
+    <>
+      <section className="card library">
+        <div className="library-bar">
+          <h2>Library</h2>
+          <span className="hint">{photos.length} photos</span>
+          <button type="button" onClick={choose} disabled={!db || busy}>
+            {busy ? 'Importing…' : 'Add a folder'}
           </button>
+          {photos.length > 0 && (
+            <button type="button" className="link" onClick={clear} disabled={busy}>
+              Clear
+            </button>
+          )}
+          <input
+            ref={(el) => {
+              inputRef.current = el
+              el?.setAttribute('webkitdirectory', '')
+            }}
+            type="file"
+            multiple
+            hidden
+            onChange={(e) => {
+              const files = photosFromFileList(e.currentTarget.files)
+              e.currentTarget.value = ''
+              void runImport(files)
+            }}
+          />
+        </div>
+        <p className="hint">Photos are read and stored only in this browser on this device.</p>
+        {progress && (
+          <p className="hint">
+            {progress.done} / {progress.total} processed · {progress.added} added
+            {progress.duplicates > 0 && ` · ${progress.duplicates} already in library`}
+            {progress.failed > 0 && ` · ${progress.failed} could not be read`}
+          </p>
         )}
-        <input
-          ref={(el) => {
-            inputRef.current = el
-            el?.setAttribute('webkitdirectory', '')
-          }}
-          type="file"
-          multiple
-          hidden
-          onChange={(e) => {
-            const files = photosFromFileList(e.currentTarget.files)
-            e.currentTarget.value = ''
-            void runImport(files)
-          }}
-        />
-      </div>
-      <p className="hint">Photos are read and stored only in this browser on this device.</p>
-      {progress && (
-        <p className="hint">
-          {progress.done} / {progress.total} processed · {progress.added} added
-          {progress.duplicates > 0 && ` · ${progress.duplicates} already in library`}
-          {progress.failed > 0 && ` · ${progress.failed} could not be read`}
-        </p>
-      )}
-      {error && <p className="error">{error}</p>}
-      {db && photos.length > 0 && (
-        <ul className="grid">
-          {photos.map((p) => (
-            <Thumb key={p.id} db={db} photo={p} />
-          ))}
-        </ul>
-      )}
-    </section>
+        {error && <p className="error">{error}</p>}
+        {db && photos.length > 0 && (
+          <ul className="grid">
+            {photos.map((p) => (
+              <Thumb key={p.id} db={db} photo={p} />
+            ))}
+          </ul>
+        )}
+      </section>
+      {db && photos.length > 0 && <People db={db} photos={photos} importing={busy} />}
+    </>
   )
 }
 
