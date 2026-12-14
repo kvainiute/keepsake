@@ -66,6 +66,12 @@ describe('face storage', () => {
     const [id, plain] = await saveScan(db, 'photo_1', [{ ...face(alice), crop: new Uint8Array([7, 7, 7]).buffer }, face(bob)])
 
     expect((await getFaceCrop(db, id))?.size).toBe(3)
+    await new Promise((resolve) => {
+      const tx = db.transaction('faceCrops', 'readwrite')
+      tx.objectStore('faceCrops').put({ id, bytes: new Uint8Array([1]).buffer })
+      tx.oncomplete = resolve
+    })
+    expect(await getFaceCrop(db, id)).toBeUndefined()
     expect(await getFaceCrop(db, plain)).toBeUndefined()
     expect((await listFaces(db)).every((f) => !('crop' in f))).toBe(true)
     await clearLibrary(db)

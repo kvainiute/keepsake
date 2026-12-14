@@ -3,12 +3,12 @@ import { decodeNanodet, NANODET_SIZE, REID_HEIGHT, REID_WIDTH, toNanodetInput, t
 import { computeSignature } from '../appearance/moments.ts'
 import type { ScannedBody } from '../appearance/storage.ts'
 import { ALIGNED_SIZE, normalize, SFACE_TEMPLATE, similarityTransform, toSfaceInput } from './align.ts'
+import { encodeFaceCrop, faceCropCanvas } from './crop.ts'
 import { decodeYunet, paddedSize, scaleFaces, toYunetInput } from './detect.ts'
 import {
   type BodyScan,
   type FaceWorkerRequest,
   type FaceWorkerResponse,
-  FACE_CROP_PX,
   MAX_BODIES,
   MIN_BODY_PX,
   MIN_FACE_PX,
@@ -104,10 +104,7 @@ async function scanFaces(bitmap: ImageBitmap, ctx: OffscreenCanvasRenderingConte
 
   const faces: ScannedFace[] = []
   let skippedSmall = 0
-  const thumb = new OffscreenCanvas(FACE_CROP_PX, FACE_CROP_PX)
-  const thumbCtx = thumb.getContext('2d')
-  if (!thumbCtx) throw new Error('No 2D context')
-  thumbCtx.imageSmoothingQuality = 'high'
+  const cropCanvas = faceCropCanvas()
   for (const d of detections) {
     if (Math.min(d.box.w, d.box.h) < MIN_FACE_PX) {
       skippedSmall++
@@ -121,13 +118,7 @@ async function scanFaces(bitmap: ImageBitmap, ctx: OffscreenCanvasRenderingConte
     const result = await recognizer.run({
       data: new ort.Tensor('float32', toSfaceInput(pixels), [1, 3, ALIGNED_SIZE, ALIGNED_SIZE]),
     })
-    const side = Math.max(d.box.w * 1.4, d.box.h * 1.15)
-    const cx = d.box.x + d.box.w / 2
-    const cy = d.box.y + d.box.h / 2
-    thumbCtx.fillStyle = '#e5e5ea'
-    thumbCtx.fillRect(0, 0, FACE_CROP_PX, FACE_CROP_PX)
-    thumbCtx.drawImage(bitmap, cx - side / 2, cy - side / 2, side, side, 0, 0, FACE_CROP_PX, FACE_CROP_PX)
-    const crop = await (await thumb.convertToBlob({ type: 'image/jpeg', quality: 0.85 })).arrayBuffer()
+    const crop = await encodeFaceCrop(cropCanvas, bitmap, d.box)
     faces.push({ ...d, vector: normalize((await result.fc1.getData()) as Float32Array), crop })
   }
   return { faces, skippedSmall }
