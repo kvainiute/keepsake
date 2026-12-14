@@ -207,26 +207,31 @@ describe('face storage', () => {
   })
 
   it('suggests likely duplicate people until told they differ', async () => {
-    const db = await libraryWithPhotos(1)
-    await saveScan(db, 'photo_1', [face(alice), face(alice), face(bob)])
+    const db = await libraryWithPhotos(2)
+    const [a1, b1] = await saveScan(db, 'photo_1', [face(alice), face(bob)])
+    const [a2] = await saveScan(db, 'photo_2', [face(alice)])
     await groupUnassignedFaces(db, 0.999)
-    expect((await listPeople(db)).map((p) => p.id)).toEqual(['P1', 'P2', 'P3'])
+    expect(await listPeople(db)).toHaveLength(3)
+    const personOf = new Map((await listFaces(db)).map((f) => [f.id, f.personId]))
     const pairs = await duplicateSuggestions(db)
-    expect(pairs.map((p) => [p.a, p.b])).toEqual([['P1', 'P2']])
-    await markDifferentPeople(db, 'P2', 'P1')
+    expect(pairs.map((p) => [p.a, p.b].sort())).toEqual([[personOf.get(a1), personOf.get(a2)].sort()])
+    expect(pairs.flatMap((p) => [p.a, p.b])).not.toContain(personOf.get(b1))
+    await markDifferentPeople(db, pairs[0].b, pairs[0].a)
     expect(await duplicateSuggestions(db)).toEqual([])
   })
 
   it('asks about each person’s closest match only, then the next after an answer', () => {
     const r = rng(7)
     const base = randomUnit(r)
-    const people = ['P1', 'P2', 'P3'].map((id) => ({ id, centroid: noisyCopy(base, 0.02, r) }))
+    const person = (id: string, v: Float32Array, photo = id) => ({ id, sum: v, count: 1, photos: new Set([photo]) })
+    const people = ['P1', 'P2', 'P3'].map((id) => person(id, noisyCopy(base, 0.02, r)))
     const first = likelyDuplicates(people, new Set())
     expect(first).toHaveLength(1)
     const next = likelyDuplicates(people, new Set([pairId(first[0].a, first[0].b)]))
     expect(next).toHaveLength(1)
     expect(next[0]).not.toEqual(first[0])
-    expect(likelyDuplicates([people[0], { id: 'P9', centroid: randomUnit(r) }], new Set())).toEqual([])
+    expect(likelyDuplicates([people[0], person('P9', randomUnit(r))], new Set())).toEqual([])
+    expect(likelyDuplicates([people[0], person('P2', people[1].sum, 'P1')], new Set())).toEqual([])
   })
 
   it('upgrades a version 1 library in place', async () => {

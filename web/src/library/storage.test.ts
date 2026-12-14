@@ -115,4 +115,24 @@ describe('library storage', () => {
     expect(await addPhoto(db, photo('a', '2024-06-01T10:00:00'))).toEqual({ id: 'photo_2', added: true })
     db.close()
   })
+
+  it('repairs a version 4 library made before the large-copy stores settled', async () => {
+    const old = await new Promise<IDBDatabase>((resolve) => {
+      const req = indexedDB.open(dbName, 4)
+      req.onupgradeneeded = () => {
+        const db = req.result
+        db.createObjectStore('photos', { keyPath: 'id' }).createIndex('takenAt', 'takenAt')
+        for (const name of ['hashes', 'meta']) db.createObjectStore(name)
+        for (const name of ['thumbs', 'scanImages']) db.createObjectStore(name, { keyPath: 'id' })
+      }
+      req.onsuccess = () => resolve(req.result)
+    })
+    old.close()
+
+    const db = await openLibrary(dbName)
+    expect([...db.objectStoreNames]).not.toContain('scanImages')
+    const { id } = await addPhoto(db, { ...photo('a', '2024-06-01T10:00:00'), largeImage: new Uint8Array([1]).buffer })
+    expect(await getLargeImage(db, id)).toBeInstanceOf(Blob)
+    db.close()
+  })
 })

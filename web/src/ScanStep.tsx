@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { FaceImage } from './Crops.tsx'
-import { centroid, groupNewFaces } from './faces/cluster.ts'
+import { groupNewFaces } from './faces/cluster.ts'
 import { MIN_FACE_PX } from './faces/protocol.ts'
 import type { ScanProgress } from './faces/scanner.ts'
 import { type FaceRecord, listFaces } from './faces/storage.ts'
@@ -107,7 +107,7 @@ function previewGroups(faces: FaceRecord[]): FaceRecord[][] {
     if (f.personId) byPerson.set(f.personId, [...(byPerson.get(f.personId) ?? []), f])
     else unassigned.push(f)
   }
-  const people = [...byPerson].map(([id, own]) => ({ id, centroid: centroid(own.map((f) => f.vector)) }))
+  const people = [...byPerson].map(([id, own]) => ({ id, faces: own }))
   const { assigned, newGroups } = groupNewFaces(unassigned, people)
   for (const [faceId, personId] of assigned) byPerson.get(personId)?.push(byId.get(faceId) as FaceRecord)
   const groups = [...byPerson.values(), ...newGroups.map((g) => g.map((id) => byId.get(id) as FaceRecord))]

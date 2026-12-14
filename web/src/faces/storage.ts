@@ -1,5 +1,5 @@
 import { done, request } from '../library/storage.ts'
-import { centroid, type FaceVector, groupNewFaces, SAME_PERSON_THRESHOLD, thresholdForExpected } from './cluster.ts'
+import { type FaceVector, groupNewFaces, type PersonFaces, SAME_PERSON_THRESHOLD, sum, thresholdForExpected } from './cluster.ts'
 import type { AppearanceScan } from '../appearance/storage.ts'
 import type { PhotoPersonRecord } from '../appearance/suggestions.ts'
 import type { Box, Point } from './detect.ts'
@@ -120,9 +120,12 @@ export async function duplicateSuggestions(db: IDBDatabase): Promise<DuplicatePa
     request<FaceRecord[]>(tx.objectStore('faces').getAll()),
     request<string[] | undefined>(tx.objectStore('meta').get(DIFFERENT_PEOPLE)),
   ])
-  const byPerson = new Map<string, Float32Array[]>()
-  for (const f of faces) if (f.personId) byPerson.set(f.personId, [...(byPerson.get(f.personId) ?? []), f.vector])
-  const people = [...byPerson].map(([id, vectors]) => ({ id, centroid: centroid(vectors) }))
+  const people = [...facesByPerson(faces)].map(([id, own]) => ({
+    id,
+    sum: sum(own.map((f) => f.vector)),
+    count: own.length,
+    photos: new Set(own.map((f) => f.photoId)),
+  }))
   return likelyDuplicates(people, new Set(different ?? []))
 }
 
@@ -135,23 +138,23 @@ export async function markDifferentPeople(db: IDBDatabase, a: string, b: string)
   await done(tx)
 }
 
-// Assigns every face without a person: to an existing person if it is close to their centroid,
-// otherwise to new people formed among the unassigned faces. With no explicit threshold, the
-// user's expected head count (if set) can loosen it so grouping doesn't overshoot that count.
+function facesByPerson(faces: FaceRecord[]): Map<string, FaceRecord[]> {
+  const byPerson = new Map<string, FaceRecord[]>()
+  for (const f of faces) if (f.personId) byPerson.set(f.personId, [...(byPerson.get(f.personId) ?? []), f])
+  return byPerson
+}
+
+// Assigns every face without a person, joining existing people or forming new ones. With no
+// explicit threshold, the user's head count (if set) can make grouping stricter, never looser.
 export async function groupUnassignedFaces(db: IDBDatabase, threshold?: number): Promise<void> {
   const tx = db.transaction(['faces', 'people', 'meta'], 'readwrite')
   const facesStore = tx.objectStore('faces')
   const faces = await request<FaceRecord[]>(facesStore.getAll())
 
-  const byPerson = new Map<string, Float32Array[]>()
-  const unassigned: FaceVector[] = []
-  for (const f of faces) {
-    if (f.personId === null) unassigned.push(f)
-    else byPerson.set(f.personId, [...(byPerson.get(f.personId) ?? []), f.vector])
-  }
+  const unassigned: FaceVector[] = faces.filter((f) => f.personId === null)
   if (unassigned.length === 0) return done(tx)
 
-  const people = [...byPerson].map(([id, vectors]) => ({ id, centroid: centroid(vectors) }))
+  const people: PersonFaces[] = [...facesByPerson(faces)].map(([id, own]) => ({ id, faces: own }))
   const meta = tx.objectStore('meta')
   const expected = await request<number | undefined>(meta.get(EXPECTED_PEOPLE))
   const t = threshold ?? (expected ? thresholdForExpected(unassigned, people, expected) : SAME_PERSON_THRESHOLD)
