@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Analytics } from '@vercel/analytics/react'
+import { SpeedInsights } from '@vercel/speed-insights/react'
 import Billing from './Billing.tsx'
 import Login from './Login.tsx'
 
@@ -64,6 +65,7 @@ export default function App() {
         </div>
       </div>
       <Analytics />
+      <SpeedInsights />
     </main>
   )
 }
