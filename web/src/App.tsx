@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Analytics } from '@vercel/analytics/react'
 import Login from './Login.tsx'
 
 type Health =
@@ -60,6 +61,7 @@ export default function App() {
           {health.state === 'error' && 'API not reachable'}
         </div>
       </div>
+      <Analytics />
     </main>
   )
 }
