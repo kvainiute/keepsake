@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { type BodyRecord, confirmPresence, listBodies, listPhotoPeople, refreshSuggestions, rejectPresence } from './appearance/storage.ts'
+import { type BodyRecord, confirmPresence, listBodies, listPhotoPeople, rejectPresence } from './appearance/storage.ts'
 import type { PhotoPersonRecord } from './appearance/suggestions.ts'
 import { BoxCrop, FaceImage } from './Crops.tsx'
-import { largestFace, useFaceUrls, useLargeUrls } from './thumbs.ts'
+import { useFaceUrls, useLargeUrls } from './thumbs.ts'
+import { undoable } from './undoControl.ts'
 import type { DuplicatePair } from './faces/duplicates.ts'
 import {
   duplicateSuggestions,
@@ -18,25 +19,32 @@ import type { PhotoRecord } from './library/storage.ts'
 type Props = { db: IDBDatabase; photos: PhotoRecord[]; revision: number; onChange: () => void }
 
 const REASON = { outfit: 'Same outfit as in other photos from this event', similar: 'Shot moments apart from a photo they are in' }
+const SAMPLE_FACES = 4
 
-// One suggestion at a time; nothing is confirmed without a yes.
+type Item = { kind: 'pair'; key: string; pair: DuplicatePair } | { kind: 'presence'; key: string; record: PhotoPersonRecord }
+
+// One question at a time; nothing is confirmed without a yes.
 export default function Suggestions({ db, photos, revision, onChange }: Props) {
-  const [queue, setQueue] = useState<PhotoPersonRecord[]>([])
+  const [items, setItems] = useState<Item[]>([])
   const [people, setPeople] = useState<PersonRecord[]>([])
   const [faces, setFaces] = useState<FaceRecord[]>([])
   const [bodies, setBodies] = useState<BodyRecord[]>([])
-  const [duplicates, setDuplicates] = useState<DuplicatePair[]>([])
+  const [skipped, setSkipped] = useState<string[]>([])
+  const [answered, setAnswered] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const urls = useFaceUrls(db)
-  const thumbs = urls.thumb
   const large = useLargeUrls(db)
 
   const reload = useCallback(
     () =>
       Promise.all([listPhotoPeople(db), listPeople(db), listFaces(db), listBodies(db), duplicateSuggestions(db)]).then(([r, p, f, b, d]) => {
-        setDuplicates(d)
-        setQueue(r.filter((x) => x.status === 'suggested').sort((a, b2) => b2.score - a.score))
+        const hidden = new Set(p.filter((x) => x.hidden).map((x) => x.id))
+        const presence = r
+          .filter((x) => x.status === 'suggested' && !hidden.has(x.personId))
+          .sort((a, b2) => b2.score - a.score)
+          .map((record) => ({ kind: 'presence' as const, key: `${record.photoId}|${record.personId}`, record }))
+        setItems([...d.map((pair) => ({ kind: 'pair' as const, key: `${pair.a}|${pair.b}`, pair })), ...presence])
         setPeople(p)
         setFaces(f)
         setBodies(b)
@@ -49,112 +57,160 @@ export default function Suggestions({ db, photos, revision, onChange }: Props) {
   }, [reload, revision])
 
   const photoById = useMemo(() => new Map(photos.map((p) => [p.id, p])), [photos])
+  const facesOf = useMemo(() => {
+    const map = new Map<string, FaceRecord[]>()
+    for (const f of faces) if (f.personId) map.set(f.personId, [...(map.get(f.personId) ?? []), f])
+    for (const list of map.values()) list.sort((a, b) => b.box.w * b.box.h - a.box.w * a.box.h)
+    return map
+  }, [faces])
 
-  async function run(fn: () => Promise<unknown>) {
-    setBusy(true)
-    setError('')
-    try {
-      await fn()
-    } catch {
-      setError('That answer could not be saved.')
+  const queue = useMemo(() => {
+    const later = new Set(skipped)
+    return [...items.filter((i) => !later.has(i.key)), ...skipped.flatMap((k) => items.filter((i) => i.key === k))]
+  }, [items, skipped])
+  const current = queue[0]
+
+  const nameOf = useCallback((id: string) => people.find((p) => p.id === id)?.name || id, [people])
+
+  const answer = useCallback(
+    async (yes: boolean | 'skip') => {
+      if (!current || busy) return
+      if (yes === 'skip') {
+        setSkipped((s) => [...s.filter((k) => k !== current.key), current.key])
+        return
+      }
+      setBusy(true)
+      setError('')
+      try {
+        if (current.kind === 'pair') {
+          const { a, b } = current.pair
+          await undoable(
+            db,
+            [a, b],
+            yes ? `Joined ${nameOf(b)} with ${nameOf(a)}` : `Marked ${nameOf(a)} and ${nameOf(b)} as different`,
+            () => (yes ? mergePeople(db, a, b) : markDifferentPeople(db, a, b)),
+          )
+        } else {
+          const { photoId, personId } = current.record
+          await undoable(db, [personId], `${yes ? 'Added' : 'Left'} ${nameOf(personId)} ${yes ? 'to' : 'out of'} ${photoId}`, () =>
+            yes ? confirmPresence(db, photoId, personId) : rejectPresence(db, photoId, personId),
+          )
+        }
+        setAnswered((n) => n + 1)
+      } catch {
+        setError('That answer could not be saved.')
+      }
+      setBusy(false)
+      onChange()
+    },
+    [current, busy, db, onChange, nameOf],
+  )
+
+  useEffect(() => {
+    if (!current) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.target instanceof HTMLElement && e.target.closest('input, textarea, [role="dialog"], .side-drawer')) return
+      const key = e.key.toLowerCase()
+      if (key === 'y') void answer(true)
+      else if (key === 'n') void answer(false)
+      else if (key === 's') void answer('skip')
     }
-    setBusy(false)
-    onChange()
-  }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [current, answer])
 
-  const nameOf = (id: string) => people.find((p) => p.id === id)?.name || id
-  const faceCrop = (personId: string) => {
-    const f = largestFace(faces.filter((x) => x.personId === personId))
-    return f && <FaceImage face={f} photo={photoById.get(f.photoId)} urls={urls} size={96} label={nameOf(personId)} />
-  }
+  if (!current) return null
 
-  const pair = duplicates[0]
-  if (pair) {
-    const total = duplicates.length + queue.length
+  const progress = (
+    <span className="hint">
+      {queue.length} to review{answered > 0 && ` · ${answered} done`}
+    </span>
+  )
+  const buttons = (yes: string, no: string) => (
+    <div className="answer">
+      <button type="button" disabled={busy} onClick={() => void answer(true)}>
+        {yes}
+        <kbd>Y</kbd>
+      </button>
+      <button type="button" className="ghost" disabled={busy} onClick={() => void answer(false)}>
+        {no}
+        <kbd>N</kbd>
+      </button>
+      {queue.length > 1 && (
+        <button type="button" className="link" disabled={busy} onClick={() => void answer('skip')}>
+          Skip <kbd>S</kbd>
+        </button>
+      )}
+    </div>
+  )
+
+  if (current.kind === 'pair') {
+    const { a, b } = current.pair
     return (
       <section className="card suggestions" aria-label="Suggestions">
         <div className="library-bar">
           <h2>Same person?</h2>
-          <span className="hint">{total} to review</span>
+          {progress}
         </div>
         <p className="hint">These two groups of faces look alike. Joining them keeps any name either has.</p>
-        <div className="suggestion">
-          {[pair.a, pair.b].map((id) => (
-            <figure key={id}>
-              {faceCrop(id)}
-              <figcaption className="person-name">{nameOf(id)}</figcaption>
-            </figure>
-          ))}
+        <div className="suggestion pair">
+          {[a, b].map((id) => {
+            const own = facesOf.get(id) ?? []
+            return (
+              <figure key={id}>
+                <div className="face-stack">
+                  {own.slice(0, SAMPLE_FACES).map((f, i) => (
+                    <FaceImage key={f.id} face={f} photo={photoById.get(f.photoId)} urls={urls} size={i === 0 ? 96 : 44} label={nameOf(id)} />
+                  ))}
+                </div>
+                <figcaption>
+                  <span className="person-name">{nameOf(id)}</span>
+                  <span className="hint">{own.length === 1 ? '1 face' : `${own.length} faces`}</span>
+                </figcaption>
+              </figure>
+            )
+          })}
         </div>
-        <div className="answer">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() =>
-              run(async () => {
-                await mergePeople(db, pair.a, pair.b)
-                await refreshSuggestions(db)
-              })
-            }
-          >
-            Same person
-          </button>
-          <button type="button" className="ghost" disabled={busy} onClick={() => run(() => markDifferentPeople(db, pair.a, pair.b))}>
-            Different people
-          </button>
-        </div>
+        {buttons('Same person', 'Different people')}
         {error && <p className="error">{error}</p>}
       </section>
     )
   }
 
-  const current = queue[0]
-  if (!current) return null
-
-  const person = people.find((p) => p.id === current.personId)
-  const who = person?.name || current.personId
-  const photo = photoById.get(current.photoId)
-  const body = current.bodyId ? bodies.find((b) => b.id === current.bodyId) : undefined
-  const sample = largestFace(faces.filter((f) => f.personId === current.personId))
-
-  const answer = (yes: boolean) =>
-    run(async () => {
-      if (yes) {
-        await confirmPresence(db, current.photoId, current.personId)
-        await refreshSuggestions(db)
-      } else {
-        await rejectPresence(db, current.photoId, current.personId)
-      }
-    })
+  const { record } = current
+  const who = nameOf(record.personId)
+  const photo = photoById.get(record.photoId)
+  const body = record.bodyId ? bodies.find((x) => x.id === record.bodyId) : undefined
+  const samples = (facesOf.get(record.personId) ?? []).slice(0, SAMPLE_FACES)
 
   return (
     <section className="card suggestions" aria-label="Suggestions">
       <div className="library-bar">
         <h2>Is this {who}?</h2>
-        <span className="hint">{queue.length} to review</span>
+        {progress}
       </div>
-      <p className="hint">{REASON[current.source as keyof typeof REASON] ?? 'Suggested'} · {current.photoId}</p>
+      <p className="hint">
+        {REASON[record.source as keyof typeof REASON] ?? 'Suggested'} · {record.photoId}
+      </p>
       <div className="suggestion">
         {body ? (
-          <BoxCrop box={body.box} photo={photo} url={thumbs(current.photoId)} width={120} height={220} label={`${body.id} in ${current.photoId}`} />
+          <BoxCrop box={body.box} photo={photo} url={urls.thumb(record.photoId)} width={120} height={220} label={`${body.id} in ${record.photoId}`} />
         ) : (
-          photo && large(current.photoId) && <img className="suggestion-photo" src={large(current.photoId)} alt={current.photoId} />
+          photo && large(record.photoId) && <img className="suggestion-photo" src={large(record.photoId)} alt={record.photoId} />
         )}
-        {sample && (
+        {samples.length > 0 && (
           <figure>
-            <FaceImage face={sample} photo={photoById.get(sample.photoId)} urls={urls} size={88} label={who} />
+            <div className="face-stack">
+              {samples.map((f, i) => (
+                <FaceImage key={f.id} face={f} photo={photoById.get(f.photoId)} urls={urls} size={i === 0 ? 88 : 40} label={who} />
+              ))}
+            </div>
             <figcaption className="person-name">{who}</figcaption>
           </figure>
         )}
       </div>
-      <div className="answer">
-        <button type="button" onClick={() => answer(true)} disabled={busy}>
-          Yes, that’s {who}
-        </button>
-        <button type="button" className="ghost" onClick={() => answer(false)} disabled={busy}>
-          No
-        </button>
-      </div>
+      {buttons(`Yes, that’s ${who}`, 'No')}
       {error && <p className="error">{error}</p>}
     </section>
   )

@@ -24,7 +24,7 @@ export type FaceRecord = {
 }
 
 // `name` is typed by the user and stays in this browser; everything else refers to people as P<n>.
-export type PersonRecord = { id: string; name: string; createdAt: number }
+export type PersonRecord = { id: string; name: string; createdAt: number; hidden?: boolean }
 
 // `crop` is a small JPEG of the face for display, cut from the larger scan copy.
 export type ScannedFace = Omit<FaceRecord, 'id' | 'photoId' | 'personId'> & { crop?: ArrayBuffer }
@@ -143,18 +143,20 @@ export async function setExpectedPeople(db: IDBDatabase, count: number | null): 
 }
 
 export async function duplicateSuggestions(db: IDBDatabase): Promise<DuplicatePair[]> {
-  const tx = db.transaction(['faces', 'meta'], 'readonly')
-  const [faces, different] = await Promise.all([
+  const tx = db.transaction(['faces', 'people', 'meta'], 'readonly')
+  const [faces, people, different] = await Promise.all([
     request<FaceRecord[]>(tx.objectStore('faces').getAll()),
+    request<PersonRecord[]>(tx.objectStore('people').getAll()),
     request<string[] | undefined>(tx.objectStore('meta').get(DIFFERENT_PEOPLE)),
   ])
-  const people = [...facesByPerson(faces)].map(([id, own]) => ({
+  const hidden = new Set(people.filter((p) => p.hidden).map((p) => p.id))
+  const summaries = [...facesByPerson(faces)].filter(([id]) => !hidden.has(id)).map(([id, own]) => ({
     id,
     sum: sum(own.map((f) => f.vector)),
     count: own.length,
     photos: new Set(own.map((f) => f.photoId)),
   }))
-  return likelyDuplicates(people, new Set(different ?? []))
+  return likelyDuplicates(summaries, new Set(different ?? []))
 }
 
 export async function markDifferentPeople(db: IDBDatabase, a: string, b: string): Promise<void> {
@@ -271,4 +273,66 @@ export async function moveFace(db: IDBDatabase, faceId: string, to: string | nul
 
 function personNumber(id: string): number {
   return Number(id.slice(1))
+}
+
+export async function setPeopleHidden(db: IDBDatabase, ids: string[], hidden: boolean): Promise<void> {
+  const tx = db.transaction('people', 'readwrite')
+  const store = tx.objectStore('people')
+  for (const id of ids) {
+    const person = await request<PersonRecord | undefined>(store.get(id))
+    if (person) store.put({ ...person, hidden })
+  }
+  await done(tx)
+}
+
+export async function mergeAll(db: IDBDatabase, into: string, from: string[]): Promise<void> {
+  for (const id of from) await mergePeople(db, into, id)
+}
+
+export type PeopleSnapshot = {
+  ids: string[]
+  people: PersonRecord[]
+  faces: { id: string; personId: string }[]
+  presence: PhotoPersonRecord[]
+  different: string[]
+}
+
+export async function snapshotPeople(db: IDBDatabase, ids: string[]): Promise<PeopleSnapshot> {
+  const tx = db.transaction(['people', 'faces', 'photoPeople', 'meta'], 'readonly')
+  const per = await Promise.all(
+    ids.map((id) =>
+      Promise.all([
+        request<PersonRecord | undefined>(tx.objectStore('people').get(id)),
+        request<FaceRecord[]>(tx.objectStore('faces').index('personId').getAll(id)),
+        request<PhotoPersonRecord[]>(tx.objectStore('photoPeople').index('personId').getAll(id)),
+      ]),
+    ),
+  )
+  const different = (await request<string[] | undefined>(tx.objectStore('meta').get(DIFFERENT_PEOPLE))) ?? []
+  return {
+    ids,
+    people: per.flatMap(([p]) => (p ? [p] : [])),
+    faces: per.flatMap(([, fs]) => fs.map((f) => ({ id: f.id, personId: f.personId as string }))),
+    presence: per.flatMap(([, , rs]) => rs),
+    different,
+  }
+}
+
+// Puts the snapshot's people back as they were: their records, their faces, which photos they are
+// in, and the answers about who is a different person.
+export async function restorePeople(db: IDBDatabase, snapshot: PeopleSnapshot): Promise<void> {
+  const tx = db.transaction(['people', 'faces', 'photoPeople', 'meta'], 'readwrite')
+  const presence = tx.objectStore('photoPeople')
+  for (const id of snapshot.ids) {
+    for (const key of await request<IDBValidKey[]>(presence.index('personId').getAllKeys(id))) presence.delete(key)
+  }
+  for (const p of snapshot.people) tx.objectStore('people').put(p)
+  const faces = tx.objectStore('faces')
+  for (const { id, personId } of snapshot.faces) {
+    const face = await request<FaceRecord | undefined>(faces.get(id))
+    if (face) faces.put({ ...face, personId })
+  }
+  for (const r of snapshot.presence) presence.put(r)
+  tx.objectStore('meta').put(snapshot.different, DIFFERENT_PEOPLE)
+  await done(tx)
 }
