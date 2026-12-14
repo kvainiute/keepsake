@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { refreshSuggestions } from './appearance/storage.ts'
+import { BoxCrop } from './Crops.tsx'
+import { useThumbUrls } from './thumbs.ts'
 import { MIN_FACE_PX } from './faces/protocol.ts'
 import { createFaceWorker, type ScanProgress, scanLibrary } from './faces/scanner.ts'
 import {
@@ -11,11 +14,11 @@ import {
   renamePerson,
   unscannedPhotoIds,
 } from './faces/storage.ts'
-import { getThumb, type PhotoRecord } from './library/storage.ts'
+import type { PhotoRecord } from './library/storage.ts'
 
-type Props = { db: IDBDatabase; photos: PhotoRecord[]; importing: boolean }
+type Props = { db: IDBDatabase; photos: PhotoRecord[]; importing: boolean; revision: number; onChange: () => void }
 
-export default function People({ db, photos, importing }: Props) {
+export default function People({ db, photos, importing, revision, onChange }: Props) {
   const [people, setPeople] = useState<PersonRecord[]>([])
   const [faces, setFaces] = useState<FaceRecord[]>([])
   const [unscanned, setUnscanned] = useState(0)
@@ -38,7 +41,7 @@ export default function People({ db, photos, importing }: Props) {
 
   useEffect(() => {
     void reload()
-  }, [reload, photos])
+  }, [reload, photos, revision])
 
   const photoById = useMemo(() => new Map(photos.map((p) => [p.id, p])), [photos])
   const facesByPerson = useMemo(() => {
@@ -63,17 +66,18 @@ export default function People({ db, photos, importing }: Props) {
     } finally {
       worker.dispose()
       setScanning(false)
-      await reload()
+      onChange()
     }
   }
 
   const act = (fn: () => Promise<unknown>) => async () => {
     try {
       await fn()
+      await refreshSuggestions(db)
     } catch {
       setError('That change could not be saved.')
     }
-    await reload()
+    onChange()
   }
 
   const person = selected ? people.find((p) => p.id === selected) : undefined
@@ -86,14 +90,18 @@ export default function People({ db, photos, importing }: Props) {
           {people.length} people · {faces.length} faces
         </span>
         <button type="button" onClick={findPeople} disabled={scanning || importing || unscanned === 0}>
-          {scanning ? 'Finding faces…' : unscanned > 0 ? `Find people in ${unscanned} photos` : 'Up to date'}
+          {scanning ? 'Finding people…' : unscanned > 0 ? `Find people in ${unscanned} photos` : 'Up to date'}
         </button>
       </div>
-      <p className="hint">Faces are found and grouped in this browser. Names you type stay on this device.</p>
+      <p className="hint">
+        Faces, outfits and similar shots are matched in this browser. Names you type stay on this device.
+      </p>
       {progress && (
         <p className="hint">
           {progress.done} / {progress.total} photos · {progress.faces} faces
           {progress.skippedSmall > 0 && ` · ${progress.skippedSmall} too small to recognise (under ${MIN_FACE_PX}px)`}
+          {progress.bodies > 0 && ` · ${progress.bodies} people seen whole`}
+          {progress.suggestions > 0 && ` · ${progress.suggestions} new suggestions to review`}
           {progress.failed > 0 && ` · ${progress.failed} could not be read`}
           {progress.backend && ` · ${progress.backend === 'webgpu' ? 'GPU' : 'CPU'}`}
         </p>
@@ -215,55 +223,7 @@ function PersonPanel({ person, faces, others, photoById, thumbs, onRename, onMer
 }
 
 function FaceCrop({ face, photo, url, size }: { face: FaceRecord; photo?: PhotoRecord; url?: string; size: number }) {
-  if (!photo || !url) return <span className="face" style={{ width: size, height: size }} />
-  const side = Math.max(face.box.w, face.box.h) * 1.4
-  const scale = size / side
-  const left = face.box.x + face.box.w / 2 - side / 2
-  const top = face.box.y + face.box.h / 2 - side / 2
-  return (
-    <span
-      className="face"
-      role="img"
-      aria-label={face.id}
-      style={{
-        width: size,
-        height: size,
-        backgroundImage: `url(${url})`,
-        backgroundSize: `${photo.thumbWidth * scale}px ${photo.thumbHeight * scale}px`,
-        backgroundPosition: `${-left * scale}px ${-top * scale}px`,
-      }}
-    />
-  )
-}
-
-// Object URLs for thumbnails, loaded on first use and revoked when the component goes away.
-function useThumbUrls(db: IDBDatabase): (photoId: string) => string | undefined {
-  const urls = useRef(new Map<string, string | null>())
-  const [, bump] = useState(0)
-
-  useEffect(() => {
-    const map = urls.current
-    return () => {
-      for (const u of map.values()) if (u) URL.revokeObjectURL(u)
-      map.clear()
-    }
-  }, [db])
-
-  return useCallback(
-    (photoId: string) => {
-      const map = urls.current
-      if (!map.has(photoId)) {
-        map.set(photoId, null)
-        void getThumb(db, photoId).then((blob) => {
-          if (!blob) return
-          map.set(photoId, URL.createObjectURL(blob))
-          bump((n) => n + 1)
-        })
-      }
-      return map.get(photoId) ?? undefined
-    },
-    [db],
-  )
+  return <BoxCrop box={face.box} photo={photo} url={url} width={size} label={face.id} round />
 }
 
 function label(people: PersonRecord[], id: string): string {

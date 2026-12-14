@@ -32,13 +32,30 @@ describe('scanLibrary', () => {
       seen.push(photoId)
       return photoId === 'photo_3'
         ? { ok: false, photoId, error: 'Error' }
-        : { ok: true, photoId, backend: 'wasm', faces: [face()], skippedSmall: 1 }
+        : {
+            ok: true,
+            photoId,
+            backend: 'wasm',
+            faces: [face()],
+            skippedSmall: 1,
+            appearance: { bodies: [], signature: { grey: new Float32Array(72), colors: new Float32Array(48) }, skippedSmall: 0 },
+          }
     }
     const updates: ScanProgress[] = []
 
     const result = await scanLibrary(db, detect, (p) => updates.push(p))
-    expect(result).toEqual({ total: 3, done: 3, faces: 2, skippedSmall: 2, failed: 1, backend: 'wasm' })
-    expect(updates.map((u) => u.done)).toEqual([0, 1, 2, 3])
+    expect(result).toEqual({
+      total: 3,
+      done: 3,
+      faces: 2,
+      bodies: 0,
+      skippedSmall: 2,
+      skippedSmallBodies: 0,
+      suggestions: 0,
+      failed: 1,
+      backend: 'wasm',
+    })
+    expect(updates.map((u) => u.done)).toEqual([0, 1, 2, 3, 3])
     expect((await listFaces(db)).map((f) => f.personId)).toEqual(['P1', 'P1'])
     expect(await listPeople(db)).toHaveLength(1)
 
