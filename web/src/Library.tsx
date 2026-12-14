@@ -2,9 +2,10 @@ import { type ComponentType, type DragEvent, useCallback, useEffect, useRef, use
 import { photosFromDrop } from './library/drop.ts'
 import { createWorkerPool, defaultWorkerCount, type ImportProgress, importPhotos } from './library/importer.ts'
 import { hasDirectoryPicker, photosFromFileList, pickFolderWithFsAccess } from './library/picker.ts'
-import { useThumbUrls } from './thumbs.ts'
+import { useLargeUrls } from './thumbs.ts'
 import ActionBar from './ActionBar.tsx'
 import Drawer from './Drawer.tsx'
+import { animateDrawerClosed } from './drawerControl.ts'
 import { createFaceWorker, type ScanProgress, scanLibrary } from './faces/scanner.ts'
 import {
   getExpectedPeople,
@@ -51,7 +52,7 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
-  const [selected, setSelected] = useState<string | null>(null)
+  const [open, setOpen] = useState<{ kind: 'photo' | 'person'; id: string } | null>(null)
   const onChange = useCallback(() => setRevision((r) => r + 1), [])
   const [dragging, setDragging] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -139,8 +140,10 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
     onChange()
   }
 
+  const selected = open?.kind === 'photo' ? open.id : null
   const selectedPhoto = photos.find((p) => p.id === selected)
-  const closePhoto = useCallback(() => setSelected(null), [])
+  const closeDrawer = useCallback(() => setOpen(null), [])
+  const openPerson = useCallback((id: string | null) => setOpen(id ? { kind: 'person', id } : null), [])
 
   async function choose() {
     if (!hasDirectoryPicker()) {
@@ -175,7 +178,7 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
   async function clear() {
     if (!db || !window.confirm('Remove all photos from this browser’s library? Your original files are not touched.')) return
     await clearLibrary(db)
-    setSelected(null)
+    setOpen(null)
     setPhotos([])
     setProgress(null)
     setStep('photos')
@@ -294,7 +297,14 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
       {current === 'results' && db && (
         <>
           <Suggestions db={db} photos={photos} revision={revision} onChange={onChange} />
-          <People db={db} photos={photos} revision={revision} onChange={onChange} />
+          <People
+            db={db}
+            photos={photos}
+            revision={revision}
+            onChange={onChange}
+            open={open?.kind === 'person' ? open.id : null}
+            onOpen={openPerson}
+          />
           <section className="card library">
             <div className="library-bar">
               <h2>Photos</h2>
@@ -302,13 +312,19 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
             </div>
             <ul className="grid">
               {photos.map((p) => (
-                <Thumb key={p.id} db={db} photo={p} selected={p.id === selected} onSelect={() => setSelected(p.id === selected ? null : p.id)} />
+                <Thumb
+                  key={p.id}
+                  db={db}
+                  photo={p}
+                  selected={p.id === selected}
+                  onSelect={() => (p.id === selected ? animateDrawerClosed() : setOpen({ kind: 'photo', id: p.id }))}
+                />
               ))}
             </ul>
           </section>
           {selectedPhoto && (
-            <Drawer label={`People in ${selectedPhoto.id}`} onClose={closePhoto}>
-              <SelectedPhoto db={db} photo={selectedPhoto} photos={photos} revision={revision} onChange={onChange} onClose={closePhoto} />
+            <Drawer title={selectedPhoto.id} detail={selectedPhoto.takenAt.replace('T', ' ')} onClose={closeDrawer}>
+              <SelectedPhoto db={db} photo={selectedPhoto} photos={photos} revision={revision} onChange={onChange} />
             </Drawer>
           )}
         </>
@@ -317,11 +333,11 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
   )
 }
 
-type SelectedProps = { db: IDBDatabase; photo: PhotoRecord; photos: PhotoRecord[]; revision: number; onChange: () => void; onClose: () => void }
+type SelectedProps = { db: IDBDatabase; photo: PhotoRecord; photos: PhotoRecord[]; revision: number; onChange: () => void }
 
 function SelectedPhoto(props: SelectedProps) {
-  const thumbs = useThumbUrls(props.db)
-  return <PhotoPeople {...props} url={thumbs(props.photo.id)} />
+  const large = useLargeUrls(props.db)
+  return <PhotoPeople {...props} url={large(props.photo.id)} />
 }
 
 type ThumbProps = { db: IDBDatabase; photo: PhotoRecord; selected?: boolean; onSelect?: () => void }

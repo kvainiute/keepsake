@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { type BodyRecord, confirmPresence, listBodies, listPhotoPeople, refreshSuggestions, rejectPresence } from './appearance/storage.ts'
 import type { PhotoPersonRecord } from './appearance/suggestions.ts'
-import { BoxCrop } from './Crops.tsx'
-import { useThumbUrls } from './thumbs.ts'
+import { BoxCrop, FaceImage } from './Crops.tsx'
+import { largestFace, useFaceUrls, useLargeUrls } from './thumbs.ts'
 import type { DuplicatePair } from './faces/duplicates.ts'
 import {
   duplicateSuggestions,
@@ -28,7 +28,9 @@ export default function Suggestions({ db, photos, revision, onChange }: Props) {
   const [duplicates, setDuplicates] = useState<DuplicatePair[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const thumbs = useThumbUrls(db)
+  const urls = useFaceUrls(db)
+  const thumbs = urls.thumb
+  const large = useLargeUrls(db)
 
   const reload = useCallback(
     () =>
@@ -62,8 +64,8 @@ export default function Suggestions({ db, photos, revision, onChange }: Props) {
 
   const nameOf = (id: string) => people.find((p) => p.id === id)?.name || id
   const faceCrop = (personId: string) => {
-    const f = faces.find((x) => x.personId === personId)
-    return f && <BoxCrop box={f.box} photo={photoById.get(f.photoId)} url={thumbs(f.photoId)} width={96} label={nameOf(personId)} round />
+    const f = largestFace(faces.filter((x) => x.personId === personId))
+    return f && <FaceImage face={f} photo={photoById.get(f.photoId)} urls={urls} size={96} label={nameOf(personId)} />
   }
 
   const pair = duplicates[0]
@@ -113,7 +115,7 @@ export default function Suggestions({ db, photos, revision, onChange }: Props) {
   const who = person?.name || current.personId
   const photo = photoById.get(current.photoId)
   const body = current.bodyId ? bodies.find((b) => b.id === current.bodyId) : undefined
-  const sample = faces.find((f) => f.personId === current.personId)
+  const sample = largestFace(faces.filter((f) => f.personId === current.personId))
 
   const answer = (yes: boolean) =>
     run(async () => {
@@ -136,11 +138,11 @@ export default function Suggestions({ db, photos, revision, onChange }: Props) {
         {body ? (
           <BoxCrop box={body.box} photo={photo} url={thumbs(current.photoId)} width={120} height={220} label={`${body.id} in ${current.photoId}`} />
         ) : (
-          photo && thumbs(current.photoId) && <img className="suggestion-photo" src={thumbs(current.photoId)} alt={current.photoId} />
+          photo && large(current.photoId) && <img className="suggestion-photo" src={large(current.photoId)} alt={current.photoId} />
         )}
         {sample && (
           <figure>
-            <BoxCrop box={sample.box} photo={photoById.get(sample.photoId)} url={thumbs(sample.photoId)} width={88} label={who} round />
+            <FaceImage face={sample} photo={photoById.get(sample.photoId)} urls={urls} size={88} label={who} />
             <figcaption className="person-name">{who}</figcaption>
           </figure>
         )}

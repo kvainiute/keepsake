@@ -4,11 +4,13 @@ export type FaceVector = { id: string; vector: Float32Array }
 export type PersonCentroid = { id: string; centroid: Float32Array }
 
 // Cosine similarity to a unit-length cluster centroid. Pairwise SFace verification uses 0.363;
-// a centroid sits closer to its members, so this is set higher. Not yet tuned on real events.
-export const SAME_PERSON_THRESHOLD = 0.45
+// a centroid sits closer to its members, so this is set higher. On a real wedding 0.45 fused the
+// couple into one person and 0.5 kept them apart.
+export const SAME_PERSON_THRESHOLD = 0.5
 
-// A head count from the user moves the threshold, but only within these bounds.
-export const MIN_SAME_PERSON_THRESHOLD = 0.35
+// A head count only ever splits: one-off guests make every event look over-split, and lowering the
+// threshold to absorb them fuses the people seen most.
+export const MIN_SAME_PERSON_THRESHOLD = SAME_PERSON_THRESHOLD
 export const MAX_SAME_PERSON_THRESHOLD = 0.6
 const THRESHOLD_STEP = 0.025
 

@@ -1,5 +1,5 @@
 import { refreshSuggestions, saveBodies, saveSignature } from '../appearance/storage.ts'
-import { getThumb } from '../library/storage.ts'
+import { getLargeImage, getThumb } from '../library/storage.ts'
 import type { FaceWorkerRequest, FaceWorkerResponse } from './protocol.ts'
 import { groupUnassignedFaces, pendingScans, type ScanMode, saveScan } from './storage.ts'
 
@@ -42,8 +42,9 @@ export async function scanLibrary(
   for (const { photoId, ...parts } of pending) {
     if (signal?.aborted) break
     const image = await getThumb(db, photoId)
+    const faceImage = parts.faces ? await getLargeImage(db, photoId) : undefined
     const result: FaceWorkerResponse = image
-      ? await detect({ photoId, image, ...parts })
+      ? await detect({ photoId, image, ...(faceImage && { faceImage }), ...parts })
       : { ok: false, photoId, error: 'NotFound' }
     if (result.ok) {
       if (result.faces) {

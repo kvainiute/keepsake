@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { applyAffine, SFACE_TEMPLATE, similarityTransform } from './align.ts'
-import { decodeYunet, iou, nms, paddedSize, STRIDES, toYunetInput, type YunetOutputs } from './detect.ts'
+import { decodeYunet, iou, nms, paddedSize, STRIDES, scaleFaces, toYunetInput, type YunetOutputs } from './detect.ts'
 
 function emptyOutputs(padded: { width: number; height: number }): Record<string, { data: Float32Array }> {
   const out: Record<string, { data: Float32Array }> = {}
@@ -53,6 +53,13 @@ describe('YuNet decoding', () => {
     const c = { box: { x: 50, y: 50, w: 10, h: 10 }, landmarks: [], score: 0.85 }
     expect(nms([a, b, c], 0.3)).toEqual([b, c])
     expect(iou(a.box, c.box)).toBe(0)
+  })
+
+  it('moves faces found on a larger copy into thumbnail coordinates', () => {
+    const face = { box: { x: 400, y: 200, w: 80, h: 100 }, landmarks: [[420, 240] as [number, number]], score: 0.9, extra: 1 }
+    expect(scaleFaces([face], 0.32)).toEqual([
+      { box: { x: 128, y: 64, w: 25.6, h: 32 }, landmarks: [[134.4, 76.8]], score: 0.9, extra: 1 },
+    ])
   })
 })
 

@@ -113,4 +113,27 @@ describe('scanLibrary', () => {
     expect((await listPeople(db)).length).toBe(1)
     expect(await scanLibrary(db, detect)).toMatchObject({ total: 2 })
   })
+  it('finds faces on the large copy when there is one', async () => {
+    const db = await openLibrary('test-scanner-copy')
+    await addPhoto(db, {
+      contentHash: 'a',
+      takenAt: '2024-06-01T10:00:00',
+      width: 4000,
+      height: 3000,
+      thumb: new Uint8Array([1]).buffer,
+      thumbWidth: 512,
+      thumbHeight: 384,
+      largeImage: new Uint8Array([2, 2]).buffer,
+    })
+    const asked: { faces: boolean; faceImage?: number }[] = []
+    const detect: Detect = async (req) => {
+      asked.push({ faces: req.faces, faceImage: req.faceImage?.size })
+      return { ok: true, photoId: req.photoId, backend: 'wasm', faces: req.faces ? [] : undefined, skippedSmall: 0 }
+    }
+
+    await scanLibrary(db, detect)
+    await scanLibrary(db, detect, undefined, 'outfits')
+
+    expect(asked).toEqual([{ faces: true, faceImage: 2 }, { faces: false, faceImage: undefined }])
+  })
 })
