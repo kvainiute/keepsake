@@ -1,0 +1,116 @@
+import type { ProcessedPhoto } from './process.ts'
+
+const DB_NAME = 'keepsake-library'
+const DB_VERSION = 1
+const NEXT_PHOTO_NUMBER = 'nextPhotoNumber'
+const DEDUP_KEY = 'dedupKey'
+
+export type PhotoRecord = {
+  id: string
+  width: number
+  height: number
+  takenAt: string
+  thumbWidth: number
+  thumbHeight: number
+  addedAt: number
+}
+
+type ThumbRecord = { id: string; bytes: ArrayBuffer }
+
+export function openLibrary(name = DB_NAME): Promise<IDBDatabase> {
+  const open = indexedDB.open(name, DB_VERSION)
+  open.onupgradeneeded = () => {
+    const db = open.result
+    const photos = db.createObjectStore('photos', { keyPath: 'id' })
+    photos.createIndex('takenAt', 'takenAt')
+    db.createObjectStore('hashes')
+    db.createObjectStore('thumbs', { keyPath: 'id' })
+    db.createObjectStore('meta')
+  }
+  return request(open)
+}
+
+export async function addPhoto(db: IDBDatabase, photo: ProcessedPhoto): Promise<{ id: string; added: boolean }> {
+  const { thumb, contentHash, ...rest } = photo
+  const dedupHash = await keyedHash(db, contentHash)
+
+  const tx = db.transaction(['photos', 'hashes', 'thumbs', 'meta'], 'readwrite')
+  const hashes = tx.objectStore('hashes')
+  const existing = await request<string | undefined>(hashes.get(dedupHash))
+  if (existing) {
+    await done(tx)
+    return { id: existing, added: false }
+  }
+
+  const meta = tx.objectStore('meta')
+  const n = (await request<number | undefined>(meta.get(NEXT_PHOTO_NUMBER))) ?? 1
+  meta.put(n + 1, NEXT_PHOTO_NUMBER)
+
+  const id = `photo_${n}`
+  hashes.put(id, dedupHash)
+  tx.objectStore('photos').put({ id, ...rest, addedAt: Date.now() } satisfies PhotoRecord)
+  tx.objectStore('thumbs').put({ id, bytes: thumb } satisfies ThumbRecord)
+  await done(tx)
+  return { id, added: true }
+}
+
+export async function listPhotos(db: IDBDatabase): Promise<PhotoRecord[]> {
+  const tx = db.transaction('photos', 'readonly')
+  return request<PhotoRecord[]>(tx.objectStore('photos').index('takenAt').getAll())
+}
+
+export async function getThumb(db: IDBDatabase, id: string): Promise<Blob | undefined> {
+  const tx = db.transaction('thumbs', 'readonly')
+  const record = await request<ThumbRecord | undefined>(tx.objectStore('thumbs').get(id))
+  return record && new Blob([record.bytes], { type: 'image/jpeg' })
+}
+
+// Keeps the id counter so a cleared-then-reimported photo never reuses an old pseudonym.
+export async function clearLibrary(db: IDBDatabase): Promise<void> {
+  const tx = db.transaction(['photos', 'hashes', 'thumbs'], 'readwrite')
+  tx.objectStore('photos').clear()
+  tx.objectStore('hashes').clear()
+  tx.objectStore('thumbs').clear()
+  await done(tx)
+}
+
+const dedupKeys = new WeakMap<IDBDatabase, Promise<CryptoKey>>()
+
+// Duplicates are matched on an HMAC under a random per-browser key, so the stored value can't be
+// recomputed from the photo by anyone else.
+async function keyedHash(db: IDBDatabase, contentHash: string): Promise<string> {
+  let key = dedupKeys.get(db)
+  if (!key) {
+    key = loadDedupKey(db)
+    dedupKeys.set(db, key)
+  }
+  const mac = await crypto.subtle.sign('HMAC', await key, new TextEncoder().encode(contentHash))
+  return Array.from(new Uint8Array(mac), (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+async function loadDedupKey(db: IDBDatabase): Promise<CryptoKey> {
+  const tx = db.transaction('meta', 'readwrite')
+  const meta = tx.objectStore('meta')
+  let raw = await request<ArrayBuffer | undefined>(meta.get(DEDUP_KEY))
+  if (!raw) {
+    raw = crypto.getRandomValues(new Uint8Array(32)).buffer
+    meta.put(raw, DEDUP_KEY)
+  }
+  await done(tx)
+  return crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+}
+
+function request<T>(req: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result)
+    req.onerror = () => reject(req.error)
+  })
+}
+
+function done(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error)
+    tx.onabort = () => reject(tx.error ?? new DOMException('Aborted', 'AbortError'))
+  })
+}
