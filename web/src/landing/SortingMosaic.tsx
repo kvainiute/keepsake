@@ -1,14 +1,39 @@
 import { LayoutGroup, motion, useInView, useReducedMotion } from 'motion/react'
 import { useEffect, useRef, useState } from 'react'
 
-const PHOTOS = Array.from({ length: 12 }, (_, i) => ({
-  id: i + 1,
-  src: `/demo/wedding-${String(i + 1).padStart(2, '0')}.webp`,
-}))
+const UNSPLASH = 'https://images.unsplash.com/'
+const REFERRAL = '?utm_source=keepsake&utm_medium=referral'
+
+function crop(photo: string, size: number, x: number, y: number, zoom = 1) {
+  return `${UNSPLASH}${photo}?auto=format&fit=crop&w=${size}&h=${size}&q=70&crop=focalpoint&fp-x=${x}&fp-y=${y}&fp-z=${zoom}`
+}
+
+const PHOTOS = (
+  [
+    ['photo-1606216769898-c88daccaa479', 0.5, 0.39],
+    ['photo-1606216769783-a7dbe227a17f', 0.5, 0.38],
+    ['photo-1606216769800-e3532cf98bbe', 0.5, 0.48],
+    ['photo-1606490194859-07c18c9f0968', 0.5, 0.52],
+    ['photo-1606216794074-735e91aa2c92', 0.5, 0.59],
+    ['photo-1606217239566-1c893c2e110e', 0.67, 0.5],
+    ['photo-1606216836537-eea72a939072', 0.5, 0.44],
+    ['photo-1606216794050-6ff7db8cb43d', 0.5, 0.48],
+    ['photo-1606216794079-73f85bbd57d5', 0.5, 0.52],
+    ['photo-1606217239557-1ab0b42f7703', 0.61, 0.5],
+    ['photo-1606490208247-b65be3d94cd1', 0.5, 0.52],
+    ['photo-1606216836549-f60d04e4a20b', 0.5, 0.56],
+  ] as const
+).map(([photo, x, y], i) => ({ id: i + 1, src: crop(photo, 300, x, y) }))
 
 const PEOPLE = [
-  { face: '/demo/face-1.webp', photos: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] },
-  { face: '/demo/face-2.webp', photos: [4, 5, 6, 7, 8, 9, 10] },
+  {
+    face: crop('photo-1606216769783-a7dbe227a17f', 96, 0.433, 0.296, 3),
+    photos: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+  },
+  {
+    face: crop('photo-1606217239566-1c893c2e110e', 96, 0.522, 0.395, 4),
+    photos: [4, 5, 6, 7, 8, 9, 10],
+  },
 ]
 
 const SPRING = { type: 'spring', stiffness: 260, damping: 30 } as const
@@ -22,7 +47,7 @@ function Tile({ id, src, layoutId }: { id: number; src: string; layoutId: string
       animate={{ opacity: 1, scale: 1 }}
       className="mosaic-tile"
     >
-      <img src={src} alt="" loading="lazy" data-photo={id} />
+      <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" data-photo={id} />
     </motion.div>
   )
 }
@@ -83,7 +108,7 @@ export default function SortingMosaic() {
                     animate={{ opacity: 1, x: 0 }}
                     transition={{ delay: 0.15 + i * 0.08 }}
                   >
-                    <img className="person-face" src={person.face} alt="" />
+                    <img className="person-face" src={person.face} alt="" referrerPolicy="no-referrer" />
                     <span className="person-count">{person.photos.length} photos</span>
                   </motion.div>
                   <div className="mosaic-strip">
@@ -102,10 +127,13 @@ export default function SortingMosaic() {
       </div>
       <p className="mosaic-credit">
         Sample photos by{' '}
-        <a href="https://unsplash.com/@jakobowens1" target="_blank" rel="noreferrer">
+        <a href={`https://unsplash.com/@jakobowens1${REFERRAL}`} target="_blank" rel="noreferrer">
           Jakob Owens
         </a>{' '}
-        on Unsplash
+        on{' '}
+        <a href={`https://unsplash.com/${REFERRAL}`} target="_blank" rel="noreferrer">
+          Unsplash
+        </a>
       </p>
     </div>
   )
