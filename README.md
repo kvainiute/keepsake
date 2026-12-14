@@ -92,7 +92,7 @@ Claude · ONNX Runtime Web · Vercel · GitHub Actions
 ```bash
 # Backend
 uv venv -p 3.12 && source .venv/bin/activate
-uv pip install -r requirements-dev.txt
+uv pip install -r pyproject.toml --group dev
 cp .env.example .env              # add Stripe and Anthropic test keys
 alembic upgrade head              # local SQLite database
 uvicorn server.main:app --reload --port 8000
