@@ -1,5 +1,6 @@
 import { done, request } from '../library/storage.ts'
 import { centroid, type FaceVector, groupNewFaces, SAME_PERSON_THRESHOLD } from './cluster.ts'
+import type { PhotoPersonRecord } from '../appearance/suggestions.ts'
 import type { Box, Point } from './detect.ts'
 
 const NEXT_FACE_NUMBER = 'nextFaceNumber'
@@ -20,11 +21,21 @@ export type PersonRecord = { id: string; name: string; createdAt: number }
 
 export type ScannedFace = Omit<FaceRecord, 'id' | 'photoId' | 'personId'>
 
+export type PendingScan = { photoId: string; faces: boolean; appearance: boolean }
+
+// Photos still missing a face scan, an appearance (body and similarity) scan, or both.
+export async function pendingScans(db: IDBDatabase): Promise<PendingScan[]> {
+  const tx = db.transaction(['photos', 'faceScans', 'appearanceScans'], 'readonly')
+  const photos = (await request(tx.objectStore('photos').getAllKeys())) as string[]
+  const faced = new Set(await request(tx.objectStore('faceScans').getAllKeys()))
+  const seen = new Set(await request(tx.objectStore('appearanceScans').getAllKeys()))
+  return photos
+    .map((photoId) => ({ photoId, faces: !faced.has(photoId), appearance: !seen.has(photoId) }))
+    .filter((p) => p.faces || p.appearance)
+}
+
 export async function unscannedPhotoIds(db: IDBDatabase): Promise<string[]> {
-  const tx = db.transaction(['photos', 'faceScans'], 'readonly')
-  const photos = await request(tx.objectStore('photos').getAllKeys())
-  const scanned = new Set(await request(tx.objectStore('faceScans').getAllKeys()))
-  return photos.filter((id) => !scanned.has(id)) as string[]
+  return (await pendingScans(db)).map((p) => p.photoId)
 }
 
 export async function saveScan(db: IDBDatabase, photoId: string, faces: ScannedFace[]): Promise<string[]> {
@@ -97,7 +108,7 @@ export async function renamePerson(db: IDBDatabase, id: string, name: string): P
 // Moves all of `from`'s faces to `into`. `into` keeps its name, or takes `from`'s if it has none.
 export async function mergePeople(db: IDBDatabase, into: string, from: string): Promise<void> {
   if (into === from) return
-  const tx = db.transaction(['faces', 'people'], 'readwrite')
+  const tx = db.transaction(['faces', 'people', 'photoPeople'], 'readwrite')
   const people = tx.objectStore('people')
   const [target, source] = await Promise.all([
     request<PersonRecord | undefined>(people.get(into)),
@@ -113,12 +124,18 @@ export async function mergePeople(db: IDBDatabase, into: string, from: string): 
   for (const f of await request<FaceRecord[]>(faces.index('personId').getAll(from))) {
     faces.put({ ...f, personId: into })
   }
+  const presence = tx.objectStore('photoPeople')
+  for (const r of await request<PhotoPersonRecord[]>(presence.index('personId').getAll(from))) {
+    presence.delete([r.photoId, from])
+    const kept = await request<PhotoPersonRecord | undefined>(presence.get([r.photoId, into]))
+    if (!kept || (kept.status === 'suggested' && r.status !== 'suggested')) presence.put({ ...r, personId: into })
+  }
   await done(tx)
 }
 
 // Moves one face to another person, or to a new person when `to` is null. Returns the person id.
 export async function moveFace(db: IDBDatabase, faceId: string, to: string | null): Promise<string> {
-  const tx = db.transaction(['faces', 'people', 'meta'], 'readwrite')
+  const tx = db.transaction(['faces', 'people', 'meta', 'photoPeople'], 'readwrite')
   const faces = tx.objectStore('faces')
   const people = tx.objectStore('people')
   const face = await request<FaceRecord | undefined>(faces.get(faceId))
@@ -139,7 +156,8 @@ export async function moveFace(db: IDBDatabase, faceId: string, to: string | nul
   const from = face.personId
   faces.put({ ...face, personId: target })
   if (from && from !== target && (await request(faces.index('personId').count(from))) === 0) {
-    people.delete(from)
+    const presence = await request<PhotoPersonRecord[]>(tx.objectStore('photoPeople').index('personId').getAll(from))
+    if (!presence.some((r) => r.source !== 'face' && r.status === 'confirmed')) people.delete(from)
   }
   await done(tx)
   return target

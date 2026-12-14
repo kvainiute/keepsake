@@ -25,6 +25,32 @@
     {
       "name": "face_recognition_sface.LICENSE",
       "path": "models/face_recognition_sface/LICENSE"
+    },
+    {
+      "name": "object_detection_nanodet_2022nov.onnx",
+      "path": "models/object_detection_nanodet/object_detection_nanodet_2022nov.onnx",
+      "sha256": "4b82da9944b88577175ee23a459dce2e26e6e4be573def65b1055dc2d9720186",
+      "size": 3800954,
+      "license": "Apache-2.0",
+      "upstream": "https://github.com/RangiLyu/nanodet",
+      "note": "NanoDet-Plus-m-1.5x 416, COCO; only the person class is used"
+    },
+    {
+      "name": "object_detection_nanodet.LICENSE",
+      "path": "models/object_detection_nanodet/LICENSE"
+    },
+    {
+      "name": "person_reid_youtu_2021nov_int8.onnx",
+      "path": "models/person_reid_youtureid/person_reid_youtu_2021nov_int8.onnx",
+      "sha256": "4757c4cb759b79030a9870abf29c064c2ee51e079a05700690800c81b16cf245",
+      "size": 26763574,
+      "license": "Apache-2.0",
+      "upstream": "https://github.com/ReID-Team/ReID_extra_testdata",
+      "note": "Licensed Apache-2.0 by opencv_zoo; the upstream repo itself carries no licence file"
+    },
+    {
+      "name": "person_reid_youtureid.LICENSE",
+      "path": "models/person_reid_youtureid/LICENSE"
     }
   ]
 }

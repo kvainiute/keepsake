@@ -1,7 +1,7 @@
 import type { ProcessedPhoto } from './process.ts'
 
 const DB_NAME = 'keepsake-library'
-const DB_VERSION = 2
+const DB_VERSION = 3
 const NEXT_PHOTO_NUMBER = 'nextPhotoNumber'
 const DEDUP_KEY = 'dedupKey'
 
@@ -35,12 +35,35 @@ export function openLibrary(name = DB_NAME): Promise<IDBDatabase> {
       db.createObjectStore('people', { keyPath: 'id' })
       db.createObjectStore('faceScans')
     }
+    if (event.oldVersion < 3) {
+      const bodies = db.createObjectStore('bodies', { keyPath: 'id' })
+      bodies.createIndex('photoId', 'photoId')
+      db.createObjectStore('appearanceScans')
+      const photoPeople = db.createObjectStore('photoPeople', { keyPath: ['photoId', 'personId'] })
+      photoPeople.createIndex('personId', 'personId')
+      photoPeople.createIndex('status', 'status')
+      if (event.oldVersion >= 2) backfillFacePeople(open.transaction as IDBTransaction)
+    }
   }
   return request(open).then((db) => {
     // Lets a tab running newer code upgrade the schema instead of waiting on this connection.
     db.onversionchange = () => db.close()
     return db
   })
+}
+
+function backfillFacePeople(tx: IDBTransaction) {
+  const photoPeople = tx.objectStore('photoPeople')
+  const cursor = tx.objectStore('faces').openCursor()
+  cursor.onsuccess = () => {
+    const c = cursor.result
+    if (!c) return
+    const { photoId, personId } = c.value as { photoId: string; personId: string | null }
+    if (personId) {
+      photoPeople.put({ photoId, personId, source: 'face', status: 'confirmed', score: 1, updatedAt: Date.now() })
+    }
+    c.continue()
+  }
 }
 
 export async function addPhoto(db: IDBDatabase, photo: ProcessedPhoto): Promise<{ id: string; added: boolean }> {
@@ -80,7 +103,7 @@ export async function getThumb(db: IDBDatabase, id: string): Promise<Blob | unde
 
 // Keeps the id counters so a cleared-then-reimported photo or person never reuses an old pseudonym.
 export async function clearLibrary(db: IDBDatabase): Promise<void> {
-  const stores = ['photos', 'hashes', 'thumbs', 'faces', 'people', 'faceScans']
+  const stores = ['photos', 'hashes', 'thumbs', 'faces', 'people', 'faceScans', 'bodies', 'appearanceScans', 'photoPeople']
   const tx = db.transaction(stores, 'readwrite')
   for (const store of stores) tx.objectStore(store).clear()
   await done(tx)

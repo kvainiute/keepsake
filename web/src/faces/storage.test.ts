@@ -9,6 +9,7 @@ import {
   mergePeople,
   moveFace,
   renamePerson,
+  pendingScans,
   type ScannedFace,
   saveScan,
   unscannedPhotoIds,
@@ -58,7 +59,11 @@ describe('face storage', () => {
     expect(await unscannedPhotoIds(db)).toEqual(['photo_1', 'photo_2', 'photo_3'])
     expect(await saveScan(db, 'photo_1', [face(alice), face(bob)])).toEqual(['face_1', 'face_2'])
     await saveScan(db, 'photo_2', [])
-    expect(await unscannedPhotoIds(db)).toEqual(['photo_3'])
+    expect(await pendingScans(db)).toEqual([
+      { photoId: 'photo_1', faces: false, appearance: true },
+      { photoId: 'photo_2', faces: false, appearance: true },
+      { photoId: 'photo_3', faces: true, appearance: true },
+    ])
     const stored = await listFaces(db)
     expect(stored.map((f) => [f.id, f.photoId, f.personId])).toEqual([
       ['face_1', 'photo_1', null],

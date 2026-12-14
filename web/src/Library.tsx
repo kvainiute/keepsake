@@ -2,7 +2,10 @@ import { type ComponentType, type DragEvent, useCallback, useEffect, useRef, use
 import { photosFromDrop } from './library/drop.ts'
 import { createWorkerPool, defaultWorkerCount, type ImportProgress, importPhotos } from './library/importer.ts'
 import { hasDirectoryPicker, photosFromFileList, pickFolderWithFsAccess } from './library/picker.ts'
+import { useThumbUrls } from './thumbs.ts'
 import People from './People.tsx'
+import PhotoPeople from './PhotoPeople.tsx'
+import Suggestions from './Suggestions.tsx'
 import { addPhoto, clearLibrary, getThumb, listPhotos, openLibrary, type PhotoRecord } from './library/storage.ts'
 
 export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () => void }> } = {}) {
@@ -11,6 +14,9 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
   const [progress, setProgress] = useState<ImportProgress | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [revision, setRevision] = useState(0)
+  const [selected, setSelected] = useState<string | null>(null)
+  const onChange = useCallback(() => setRevision((r) => r + 1), [])
   const [dragging, setDragging] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -49,6 +55,8 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
     [db],
   )
 
+  const selectedPhoto = photos.find((p) => p.id === selected)
+
   async function choose() {
     if (!hasDirectoryPicker()) {
       inputRef.current?.click()
@@ -82,6 +90,7 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
   async function clear() {
     if (!db || !window.confirm('Remove all photos from this browser’s library? Your original files are not touched.')) return
     await clearLibrary(db)
+    setSelected(null)
     setPhotos([])
     setProgress(null)
   }
@@ -132,20 +141,39 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
         )}
         {error && <p className="error">{error}</p>}
         {photos.length === 0 && !busy && Empty && <Empty choose={choose} />}
+        {db && selectedPhoto && (
+          <SelectedPhoto db={db} photo={selectedPhoto} revision={revision} onChange={onChange} onClose={() => setSelected(null)} />
+        )}
         {db && photos.length > 0 && (
           <ul className="grid">
             {photos.map((p) => (
-              <Thumb key={p.id} db={db} photo={p} />
+              <Thumb
+                key={p.id}
+                db={db}
+                photo={p}
+                selected={p.id === selected}
+                onSelect={() => setSelected(p.id === selected ? null : p.id)}
+              />
             ))}
           </ul>
         )}
       </section>
-      {db && photos.length > 0 && <People db={db} photos={photos} importing={busy} />}
+      {db && photos.length > 0 && <Suggestions db={db} photos={photos} revision={revision} onChange={onChange} />}
+      {db && photos.length > 0 && <People db={db} photos={photos} importing={busy} revision={revision} onChange={onChange} />}
     </>
   )
 }
 
-function Thumb({ db, photo }: { db: IDBDatabase; photo: PhotoRecord }) {
+type SelectedProps = { db: IDBDatabase; photo: PhotoRecord; revision: number; onChange: () => void; onClose: () => void }
+
+function SelectedPhoto(props: SelectedProps) {
+  const thumbs = useThumbUrls(props.db)
+  return <PhotoPeople {...props} url={thumbs(props.photo.id)} />
+}
+
+type ThumbProps = { db: IDBDatabase; photo: PhotoRecord; selected: boolean; onSelect: () => void }
+
+function Thumb({ db, photo, selected, onSelect }: ThumbProps) {
   const [url, setUrl] = useState<string>()
 
   useEffect(() => {
@@ -163,8 +191,10 @@ function Thumb({ db, photo }: { db: IDBDatabase; photo: PhotoRecord }) {
   }, [db, photo.id])
 
   return (
-    <li title={`${photo.id} · ${photo.takenAt.replace('T', ' ')}`}>
-      {url && <img src={url} alt={photo.id} width={photo.thumbWidth} height={photo.thumbHeight} />}
+    <li title={`${photo.id} · ${photo.takenAt.replace('T', ' ')}`} className={selected ? 'selected' : undefined}>
+      <button type="button" aria-pressed={selected} aria-label={`Who is in ${photo.id}`} onClick={onSelect}>
+        {url && <img src={url} alt={photo.id} width={photo.thumbWidth} height={photo.thumbHeight} />}
+      </button>
     </li>
   )
 }
