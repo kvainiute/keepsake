@@ -205,3 +205,101 @@ h1 {
   object-fit: cover;
   display: block;
 }
+
+.people {
+  margin-bottom: 24px;
+}
+
+.people .library-bar button {
+  white-space: nowrap;
+}
+
+.people-grid,
+.face-grid {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.people-grid {
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+}
+
+.face-grid {
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+}
+
+.person {
+  font: inherit;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 4px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: none;
+  cursor: pointer;
+}
+
+.person.selected {
+  border-color: var(--accent);
+}
+
+.person-name {
+  color: var(--text-h);
+  font-size: 0.9rem;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.face {
+  display: block;
+  border-radius: 50%;
+  background-color: var(--border);
+  background-repeat: no-repeat;
+}
+
+.face-grid li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.face-grid select,
+.person-row select {
+  font: inherit;
+  font-size: 0.85rem;
+  max-width: 100%;
+}
+
+.person-panel {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.person-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.person-row label {
+  font-size: 0.9rem;
+  color: var(--text-h);
+}
+
+.person-row input {
+  font: inherit;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}

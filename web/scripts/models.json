@@ -1,0 +1,30 @@
+{
+  "source": "https://github.com/opencv/opencv_zoo",
+  "commit": "48b10fa505aeb51fbd127fc60a5c660040e823b7",
+  "files": [
+    {
+      "name": "face_detection_yunet_2026may.onnx",
+      "path": "models/face_detection_yunet/face_detection_yunet_2026may.onnx",
+      "sha256": "ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0",
+      "size": 229738,
+      "license": "MIT",
+      "upstream": "https://github.com/ShiqiYu/libfacedetection.train"
+    },
+    {
+      "name": "face_detection_yunet.LICENSE",
+      "path": "models/face_detection_yunet/LICENSE"
+    },
+    {
+      "name": "face_recognition_sface_2021dec.onnx",
+      "path": "models/face_recognition_sface/face_recognition_sface_2021dec.onnx",
+      "sha256": "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
+      "size": 38696353,
+      "license": "Apache-2.0",
+      "upstream": "https://github.com/zhongyy/SFace"
+    },
+    {
+      "name": "face_recognition_sface.LICENSE",
+      "path": "models/face_recognition_sface/LICENSE"
+    }
+  ]
+}
