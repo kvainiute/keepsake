@@ -17,10 +17,18 @@ app = FastAPI(
 )
 
 
+def _safe_loc(error: dict) -> list:
+    # A rejected dict key or unknown field name is client data (it can be a person's name), not schema.
+    loc = list(error.get("loc", ()))
+    if error.get("type") == "extra_forbidden" and loc:
+        loc[-1] = "*"
+    return ["*" if i + 1 < len(loc) and loc[i + 1] == "[key]" else part for i, part in enumerate(loc)]
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
     # FastAPI's default 422 echoes the submitted values, which can be an email or a login code.
-    errors = [{"loc": e.get("loc"), "type": e.get("type")} for e in exc.errors()]
+    errors = [{"loc": _safe_loc(e), "type": e.get("type")} for e in exc.errors()]
     log_event("request.invalid", status_code=422, error_code=str(errors[0]["type"]) if errors else None)
     return JSONResponse(status_code=422, content={"detail": errors})
 

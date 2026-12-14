@@ -86,6 +86,8 @@ class AgentRun(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     status: Mapped[str] = mapped_column(String(16), default="running")  # running | done | failed
     model: Mapped[str] = mapped_column(String(64))
+    # Model calls claimed so far. Bumped with a compare-and-set so one step can't be run twice.
+    step_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     input_tokens: Mapped[int] = mapped_column(Integer, default=0)
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
@@ -100,6 +102,11 @@ class AgentStep(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     run_id: Mapped[str] = mapped_column(ForeignKey("agent_runs.id"), index=True)
     index: Mapped[int] = mapped_column(Integer)
+    # The user turn sent to the model: instruction and library counts, or tool results.
+    request: Mapped[dict | None] = mapped_column(JSON)
+    # The model's content blocks, replayed unchanged on the next call.
+    response: Mapped[list | None] = mapped_column(JSON)
+    stop_reason: Mapped[str | None] = mapped_column(String(32))
     tool_calls: Mapped[list] = mapped_column(JSON, default=list)
     validation_errors: Mapped[list] = mapped_column(JSON, default=list)
     input_tokens: Mapped[int] = mapped_column(Integer, default=0)
