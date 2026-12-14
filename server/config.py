@@ -18,7 +18,6 @@ class Settings(BaseSettings):
     stripe_secret_key: str = ""
     stripe_webhook_secret: str = ""
     stripe_price_event_pass: str = ""
-    stripe_price_ai_credits: str = ""
 
     # HMAC key for login codes, emails and IPs at rest.
     auth_secret: str = ""

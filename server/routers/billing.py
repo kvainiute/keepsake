@@ -6,7 +6,7 @@ the redirect back from Checkout (a redirect can be faked, a signed webhook can't
 """
 
 import json
-from typing import Literal, get_args
+from typing import Literal
 
 import stripe
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -26,12 +26,11 @@ router = APIRouter(prefix="/billing")
 # How long a signed webhook stays valid. Protects against replaying an old captured request.
 SIGNATURE_TOLERANCE_SECONDS = 300
 
-EntitlementKind = Literal["event_pass", "ai_credits"]
-ENTITLEMENT_KINDS: frozenset[str] = frozenset(get_args(EntitlementKind))
+ENTITLEMENT_KINDS: frozenset[str] = frozenset({"event_pass", "ai_credits"})
 
 
 class CheckoutRequest(BaseModel):
-    kind: EntitlementKind
+    kind: Literal["event_pass"]
 
 
 class CheckoutResponse(BaseModel):
@@ -41,10 +40,7 @@ class CheckoutResponse(BaseModel):
 @router.post("/checkout", response_model=CheckoutResponse)
 def create_checkout(body: CheckoutRequest, user: User = Depends(current_user)) -> CheckoutResponse:
     settings = get_settings()
-    price = {
-        "event_pass": settings.stripe_price_event_pass,
-        "ai_credits": settings.stripe_price_ai_credits,
-    }[body.kind]
+    price = settings.stripe_price_event_pass
     if not (settings.stripe_secret_key and price):
         raise HTTPException(status_code=503, detail="Billing is not configured")
 
