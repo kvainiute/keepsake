@@ -68,8 +68,8 @@ describe('groupNewFaces', () => {
   it('adds new faces to known people and forms new people from the rest', () => {
     const { faces, truth, bases } = identities(3, 5, 21)
     const known = [
-      { id: 'P1', centroid: centroid([bases[0]]) },
-      { id: 'P2', centroid: centroid([bases[1]]) },
+      { id: 'P1', faces: [{ id: 'k1', vector: bases[0] }] },
+      { id: 'P2', faces: [{ id: 'k2', vector: bases[1] }] },
     ]
     const { assigned, newGroups } = groupNewFaces(faces, known)
     for (const [faceId, personId] of assigned) {
@@ -98,9 +98,9 @@ describe('thresholdForExpected', () => {
       const shared = randomUnit(rand)
       for (let sibling = 0; sibling < 2; sibling++) {
         const who = family * 2 + sibling
-        const base = noisyCopy(shared, 0.09, rand)
+        const base = noisyCopy(shared, 0.12, rand)
         for (let i = 0; i < 8; i++) {
-          faces.push({ id: `f${who}_${i}`, vector: noisyCopy(base, 0.03, rand) })
+          faces.push({ id: `f${who}_${i}`, vector: noisyCopy(base, 0.05, rand) })
           truth.set(`f${who}_${i}`, who)
         }
       }
@@ -120,7 +120,7 @@ describe('thresholdForExpected', () => {
   })
 
   it('leaves the default when existing people already fill the count', () => {
-    const people = noisy.bases.map((b, i) => ({ id: `P${i + 1}`, centroid: b }))
+    const people = noisy.bases.map((b, i) => ({ id: `P${i + 1}`, faces: [{ id: `k${i}`, vector: b }] }))
     expect(thresholdForExpected(noisy.faces, people, 6)).toBe(SAME_PERSON_THRESHOLD)
   })
 

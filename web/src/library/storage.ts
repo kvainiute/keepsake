@@ -1,7 +1,7 @@
 import type { ProcessedPhoto } from './process.ts'
 
 const DB_NAME = 'keepsake-library'
-const DB_VERSION = 4
+const DB_VERSION = 5
 const NEXT_PHOTO_NUMBER = 'nextPhotoNumber'
 const DEDUP_KEY = 'dedupKey'
 
@@ -44,9 +44,12 @@ export function openLibrary(name = DB_NAME): Promise<IDBDatabase> {
       photoPeople.createIndex('status', 'status')
       if (event.oldVersion >= 2) backfillFacePeople(open.transaction as IDBTransaction)
     }
-    if (event.oldVersion < 4) {
-      db.createObjectStore('largeImages', { keyPath: 'id' })
-      db.createObjectStore('faceCrops', { keyPath: 'id' })
+    // Version 4 shipped to dev browsers in several shapes, so 5 checks each store instead of trusting it.
+    if (event.oldVersion < 5) {
+      if (db.objectStoreNames.contains('scanImages')) db.deleteObjectStore('scanImages')
+      for (const store of ['largeImages', 'faceCrops']) {
+        if (!db.objectStoreNames.contains(store)) db.createObjectStore(store, { keyPath: 'id' })
+      }
     }
   }
   return request(open).then((db) => {
