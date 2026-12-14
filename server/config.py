@@ -19,6 +19,14 @@ class Settings(BaseSettings):
     stripe_webhook_secret: str = ""
     stripe_price_event_pass: str = ""
 
+    # HMAC key for login codes, emails and IPs at rest.
+    auth_secret: str = ""
+    session_ttl_days: int = 30
+
+    resend_api_key: str = ""
+    email_sender_address: str = ""
+    email_sender_name: str = "Keepsake"
+
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-sonnet-5-5"
 

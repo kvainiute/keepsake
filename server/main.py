@@ -1,8 +1,10 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from server import __version__
-from server.privacy_logging import configure_logging
-from server.routers import agent, billing, health
+from server.privacy_logging import configure_logging, log_event
+from server.routers import agent, auth, billing, health
 
 configure_logging()
 
@@ -14,5 +16,24 @@ app = FastAPI(
     openapi_url="/api/openapi.json",
 )
 
-for router in (health.router, billing.router, agent.router):
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+    # FastAPI's default 422 echoes the submitted values, which can be an email or a login code.
+    errors = [{"loc": e.get("loc"), "type": e.get("type")} for e in exc.errors()]
+    log_event("request.invalid", status_code=422, error_code=str(errors[0]["type"]) if errors else None)
+    return JSONResponse(status_code=422, content={"detail": errors})
+
+
+@app.middleware("http")
+async def unhandled_errors(request: Request, call_next):
+    # Swallow the exception so its traceback (which may hold request data) never reaches stderr.
+    try:
+        return await call_next(request)
+    except Exception as exc:
+        log_event("server.unhandled", status_code=500, error_code=type(exc).__name__)
+        return JSONResponse(status_code=500, content={"detail": "internal_error"})
+
+
+for router in (health.router, auth.router, billing.router, agent.router):
     app.include_router(router, prefix="/api")

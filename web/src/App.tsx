@@ -1,12 +1,30 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import Login from './Login.tsx'
 
 type Health =
   | { state: 'loading' }
   | { state: 'ok'; region: string; version: string }
   | { state: 'error' }
 
+type Auth = { state: 'loading' } | { state: 'signed-out' } | { state: 'signed-in'; email: string }
+
 export default function App() {
   const [health, setHealth] = useState<Health>({ state: 'loading' })
+  const [auth, setAuth] = useState<Auth>({ state: 'loading' })
+
+  const loadMe = useCallback(() => {
+    fetch('/api/auth/me')
+      .then((res) => (res.ok ? res.json() : Promise.reject(res.status)))
+      .then((data) => setAuth({ state: 'signed-in', email: data.email }))
+      .catch(() => setAuth({ state: 'signed-out' }))
+  }, [])
+
+  useEffect(loadMe, [loadMe])
+
+  async function signOut() {
+    await fetch('/api/auth/logout', { method: 'POST' })
+    setAuth({ state: 'signed-out' })
+  }
 
   useEffect(() => {
     fetch('/api/health')
@@ -21,6 +39,18 @@ export default function App() {
       <p className="lead">
         Personal photo albums for everyone who was there. Your photos never leave your laptop.
       </p>
+
+      {auth.state === 'signed-out' && <Login onSignedIn={loadMe} />}
+      {auth.state === 'signed-in' && (
+        <div className="card login">
+          <p>
+            Signed in as <strong>{auth.email}</strong>
+          </p>
+          <button type="button" onClick={signOut}>
+            Sign out
+          </button>
+        </div>
+      )}
 
       <div className="card">
         <div className="status">
