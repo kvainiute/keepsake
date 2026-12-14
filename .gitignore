@@ -1,0 +1,33 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.db
+
+# Web
+web/node_modules/
+web/dist/
+
+# Vercel
+.vercel/
+
+# Private photo data must never be committed. Eval photos live outside the repo (see evals/README.md).
+*.jpg
+*.jpeg
+*.png
+*.heic
+*.HEIC
+*.JPG
+*.JPEG
+*.PNG
+!web/public/**/*.png
+evals/private/
+
+.DS_Store
