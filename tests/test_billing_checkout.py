@@ -33,7 +33,6 @@ def stripe_configured(monkeypatch):
     settings = get_settings()
     monkeypatch.setattr(settings, "stripe_secret_key", "sk_test_x")
     monkeypatch.setattr(settings, "stripe_price_event_pass", "price_event")
-    monkeypatch.setattr(settings, "stripe_price_ai_credits", "price_credits")
     monkeypatch.setattr(settings, "app_url", "https://app.example.com/")
 
 
@@ -55,18 +54,17 @@ def test_checkout_requires_sign_in(https_client, stripe_calls):
     assert stripe_calls == []
 
 
-@pytest.mark.parametrize(("kind", "price"), [("event_pass", "price_event"), ("ai_credits", "price_credits")])
-def test_checkout_creates_session_for_user(https_client, stripe_calls, kind, price):
+def test_checkout_creates_session_for_user(https_client, stripe_calls):
     user_id = _sign_in(https_client, "buyer@example.com")
 
-    res = https_client.post("/api/billing/checkout", json={"kind": kind})
+    res = https_client.post("/api/billing/checkout", json={"kind": "event_pass"})
 
     assert res.status_code == 200
     assert res.json() == {"url": "https://checkout.stripe.com/c/pay/cs_test_1"}
     call = stripe_calls[0]
     assert call["client_reference_id"] == user_id
-    assert call["metadata"] == {"kind": kind}
-    assert call["line_items"] == [{"price": price, "quantity": 1}]
+    assert call["metadata"] == {"kind": "event_pass"}
+    assert call["line_items"] == [{"price": "price_event", "quantity": 1}]
     assert call["mode"] == "payment"
     assert call["api_key"] == "sk_test_x"
     assert call["success_url"] == "https://app.example.com/?checkout=success"
@@ -74,7 +72,7 @@ def test_checkout_creates_session_for_user(https_client, stripe_calls, kind, pri
     assert "buyer@example.com" not in json.dumps(call)
 
 
-@pytest.mark.parametrize("body", [{"kind": "lifetime"}, {}, {"kind": None}])
+@pytest.mark.parametrize("body", [{"kind": "ai_credits"}, {"kind": "lifetime"}, {}, {"kind": None}])
 def test_checkout_rejects_unknown_kind(https_client, stripe_calls, body):
     _sign_in(https_client, "buyer@example.com")
     assert https_client.post("/api/billing/checkout", json=body).status_code == 422
