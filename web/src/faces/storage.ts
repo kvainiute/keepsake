@@ -2,7 +2,8 @@ import { done, request } from '../library/storage.ts'
 import { type FaceVector, groupNewFaces, type PersonFaces, SAME_PERSON_THRESHOLD, sum, thresholdForExpected } from './cluster.ts'
 import type { AppearanceScan } from '../appearance/storage.ts'
 import type { PhotoPersonRecord } from '../appearance/suggestions.ts'
-import type { Box, Point } from './detect.ts'
+import { encodeFaceCrop, FACE_CROP_VERSION, faceCropCanvas } from './crop.ts'
+import { type Box, type Point, scaleFaces } from './detect.ts'
 import { type DuplicatePair, likelyDuplicates, pairId } from './duplicates.ts'
 import type { ScanParts } from './protocol.ts'
 
@@ -79,7 +80,7 @@ export async function saveScan(db: IDBDatabase, photoId: string, faces: ScannedF
     const id = `face_${n++}`
     ids.push(id)
     tx.objectStore('faces').put({ ...face, id, photoId, personId: null } satisfies FaceRecord)
-    if (crop) tx.objectStore('faceCrops').put({ id, bytes: crop })
+    if (crop) tx.objectStore('faceCrops').put({ id, bytes: crop, version: FACE_CROP_VERSION })
   }
   meta.put(n, NEXT_FACE_NUMBER)
   tx.objectStore('faceScans').put(faces.length, photoId)
@@ -87,11 +88,38 @@ export async function saveScan(db: IDBDatabase, photoId: string, faces: ScannedF
   return ids
 }
 
+type FaceCropRecord = { id: string; bytes: ArrayBuffer; version?: number }
+
+// Redraws a crop saved before the current version from the photo's large copy, when it has one.
 export async function getFaceCrop(db: IDBDatabase, faceId: string): Promise<Blob | undefined> {
-  const record = await request<{ bytes: ArrayBuffer } | undefined>(
-    db.transaction('faceCrops', 'readonly').objectStore('faceCrops').get(faceId),
-  )
-  return record && new Blob([record.bytes], { type: 'image/jpeg' })
+  const tx = db.transaction(['faceCrops', 'faces', 'photos', 'largeImages'], 'readonly')
+  const [record, face] = await Promise.all([
+    request<FaceCropRecord | undefined>(tx.objectStore('faceCrops').get(faceId)),
+    request<FaceRecord | undefined>(tx.objectStore('faces').get(faceId)),
+  ])
+  if (record?.version === FACE_CROP_VERSION) return new Blob([record.bytes], { type: 'image/jpeg' })
+  if (!face) return undefined
+  const [photo, large] = await Promise.all([
+    request<{ thumbWidth: number } | undefined>(tx.objectStore('photos').get(face.photoId)),
+    request<{ bytes: ArrayBuffer } | undefined>(tx.objectStore('largeImages').get(face.photoId)),
+  ])
+  if (!photo || !large) return undefined
+  const bytes = await redrawCrop(large.bytes, photo.thumbWidth, face)
+  if (!bytes) return undefined
+  const write = db.transaction('faceCrops', 'readwrite')
+  write.objectStore('faceCrops').put({ id: faceId, bytes, version: FACE_CROP_VERSION } satisfies FaceCropRecord)
+  await done(write)
+  return new Blob([bytes], { type: 'image/jpeg' })
+}
+
+async function redrawCrop(largeBytes: ArrayBuffer, thumbWidth: number, face: FaceRecord) {
+  const bitmap = await createImageBitmap(new Blob([largeBytes], { type: 'image/jpeg' }))
+  try {
+    const [box] = scaleFaces([face], bitmap.width / thumbWidth)
+    return await encodeFaceCrop(faceCropCanvas(), bitmap, box.box)
+  } finally {
+    bitmap.close()
+  }
 }
 
 export async function listFaces(db: IDBDatabase): Promise<FaceRecord[]> {
