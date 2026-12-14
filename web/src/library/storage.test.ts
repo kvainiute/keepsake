@@ -1,0 +1,100 @@
+import 'fake-indexeddb/auto'
+import { beforeEach, describe, expect, it } from 'vitest'
+import type { ProcessedPhoto } from './process.ts'
+import { addPhoto, clearLibrary, getThumb, listPhotos, openLibrary } from './storage.ts'
+
+let dbName: string
+let n = 0
+
+beforeEach(() => {
+  dbName = `test-library-${++n}`
+})
+
+function photo(contentHash: string, takenAt: string): ProcessedPhoto {
+  return {
+    contentHash,
+    takenAt,
+    width: 4000,
+    height: 3000,
+    thumb: new Uint8Array([0xff, 0xd8, contentHash.charCodeAt(0), 0xff, 0xd9]).buffer,
+    thumbWidth: 512,
+    thumbHeight: 384,
+  }
+}
+
+describe('library storage', () => {
+  it('assigns sequential pseudonymous ids and lists photos by capture time', async () => {
+    const db = await openLibrary(dbName)
+    expect(await addPhoto(db, photo('a', '2024-06-02T10:00:00'))).toEqual({ id: 'photo_1', added: true })
+    expect(await addPhoto(db, photo('b', '2024-06-01T10:00:00'))).toEqual({ id: 'photo_2', added: true })
+
+    const listed = await listPhotos(db)
+    expect(listed.map((p) => p.id)).toEqual(['photo_2', 'photo_1'])
+    expect(listed[0]).not.toHaveProperty('thumb')
+    expect(JSON.stringify(listed)).not.toMatch(/contentHash|"a"|"b"/)
+    db.close()
+  })
+
+  it('returns the existing id for a duplicate instead of adding it again', async () => {
+    const db = await openLibrary(dbName)
+    await addPhoto(db, photo('a', '2024-06-01T10:00:00'))
+    expect(await addPhoto(db, photo('a', '2024-06-01T10:00:00'))).toEqual({ id: 'photo_1', added: false })
+    expect(await listPhotos(db)).toHaveLength(1)
+    db.close()
+  })
+
+  it('keeps ids unique when adds run concurrently', async () => {
+    const db = await openLibrary(dbName)
+    const results = await Promise.all(
+      ['a', 'b', 'c', 'a', 'd'].map((h) => addPhoto(db, photo(h, '2024-01-01T00:00:00'))),
+    )
+    const added = results.filter((r) => r.added).map((r) => r.id)
+    expect(new Set(added).size).toBe(4)
+    expect(results.filter((r) => !r.added)).toHaveLength(1)
+    db.close()
+  })
+
+  it('stores only a keyed hash, different per library', async () => {
+    const hashesIn = async (name: string) => {
+      const db = await openLibrary(name)
+      await addPhoto(db, photo('same-content', '2024-06-01T10:00:00'))
+      const tx = db.transaction('hashes', 'readonly')
+      const keys = await new Promise<IDBValidKey[]>((resolve) => {
+        const req = tx.objectStore('hashes').getAllKeys()
+        req.onsuccess = () => resolve(req.result)
+      })
+      db.close()
+      return keys
+    }
+    const [one] = await hashesIn(dbName)
+    const [two] = await hashesIn(`${dbName}-other`)
+    expect(one).toMatch(/^[0-9a-f]{64}$/)
+    expect(one).not.toBe('same-content')
+    expect(one).not.toBe(two)
+  })
+
+  it('survives reopening the database', async () => {
+    const first = await openLibrary(dbName)
+    await addPhoto(first, photo('a', '2024-06-01T10:00:00'))
+    first.close()
+
+    const second = await openLibrary(dbName)
+    expect((await listPhotos(second)).map((p) => p.id)).toEqual(['photo_1'])
+    const thumb = await getThumb(second, 'photo_1')
+    expect(thumb?.type).toBe('image/jpeg')
+    expect(new Uint8Array(await thumb!.arrayBuffer())).toEqual(new Uint8Array([0xff, 0xd8, 97, 0xff, 0xd9]))
+    expect(await getThumb(second, 'photo_99')).toBeUndefined()
+    expect(await addPhoto(second, photo('a', '2024-06-01T10:00:00'))).toEqual({ id: 'photo_1', added: false })
+    second.close()
+  })
+
+  it('never reuses an id after the library is cleared', async () => {
+    const db = await openLibrary(dbName)
+    await addPhoto(db, photo('a', '2024-06-01T10:00:00'))
+    await clearLibrary(db)
+    expect(await listPhotos(db)).toEqual([])
+    expect(await getThumb(db, 'photo_1')).toBeUndefined()
+    expect(await addPhoto(db, photo('a', '2024-06-01T10:00:00'))).toEqual({ id: 'photo_2', added: true })
+    db.close()
+  })
+})

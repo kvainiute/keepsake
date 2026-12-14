@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Analytics } from '@vercel/analytics/react'
 import { SpeedInsights } from '@vercel/speed-insights/react'
 import Billing from './Billing.tsx'
+import Library from './Library.tsx'
 import Login from './Login.tsx'
 
 type Health =
@@ -55,6 +56,8 @@ export default function App() {
         </div>
       )}
       {auth.state === 'signed-in' && <Billing />}
+
+      <Library />
 
       <div className="card">
         <div className="status">
