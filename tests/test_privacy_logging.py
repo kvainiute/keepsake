@@ -47,3 +47,81 @@ def test_bad_webhook_does_not_log_payload(client, capsys):
     out = capsys.readouterr().out
     assert "stripe.webhook.bad_signature" in out
     assert CANARY not in out
+
+
+CANARY_EMAIL = "zz.canary.jane.doe@example.com"
+
+
+def test_login_flow_logs_no_email_or_code(https_client, outbox, capsys):
+    https_client.post("/api/auth/code", json={"email": CANARY_EMAIL})
+    code = outbox[0][1]
+    wrong = f"{(int(code) + 1) % 10**6:06d}"
+    https_client.post("/api/auth/verify", json={"email": CANARY_EMAIL, "code": wrong})
+    https_client.post("/api/auth/verify", json={"email": CANARY_EMAIL, "code": code})
+    for _ in range(5):
+        https_client.post("/api/auth/code", json={"email": CANARY_EMAIL})
+
+    captured = capsys.readouterr()
+    out = captured.out + captured.err
+    for event in ("requested", "rejected", "verified", "rate_limited"):
+        assert f"auth.code.{event}" in out
+    assert CANARY_EMAIL not in out
+    assert code not in out
+    assert wrong not in out
+
+
+def test_email_failure_logs_no_provider_body(client, monkeypatch, capsys):
+    import httpx
+
+    from server import email as mailer
+
+    monkeypatch.setattr(
+        mailer.httpx, "post", lambda *a, **k: httpx.Response(400, text=f"invalid recipient {CANARY_EMAIL}")
+    )
+    res = client.post("/api/auth/code", json={"email": CANARY_EMAIL})
+    captured = capsys.readouterr()
+    out = captured.out + captured.err
+    assert "auth.email.failed" in out
+    assert CANARY_EMAIL not in out
+    assert CANARY_EMAIL not in res.text
+
+
+def test_validation_errors_do_not_echo_input(client, capsys):
+    bad_email = client.post("/api/auth/code", json={"email": "zz.canary.jane.doe@example"})
+    missing_code = client.post("/api/auth/verify", json={"email": CANARY_EMAIL})
+    bad_code = client.post("/api/auth/verify", json={"email": CANARY_EMAIL, "code": "98a765"})
+    captured = capsys.readouterr()
+    for res in (bad_email, missing_code, bad_code):
+        assert res.status_code == 422
+        assert "zz.canary.jane.doe" not in res.text
+        assert "98a765" not in res.text
+    assert "request.invalid" in captured.out
+    assert "zz.canary.jane.doe" not in captured.out + captured.err
+
+
+def test_db_errors_do_not_carry_parameters():
+    import pytest
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+
+    from server.db import _session_factory
+
+    with _session_factory()() as s, pytest.raises(OperationalError) as exc:
+        s.execute(text("SELECT * FROM no_such_table WHERE email = :e"), {"e": CANARY_EMAIL})
+    assert CANARY_EMAIL not in str(exc.value)
+
+
+def test_unhandled_error_logs_nothing_personal(https_client, outbox, monkeypatch, capsys):
+    from server.routers import auth
+
+    def boom(session, email):
+        raise RuntimeError(f"db down while handling {email}")
+
+    monkeypatch.setattr(auth, "_get_or_create_user", boom)
+    https_client.post("/api/auth/code", json={"email": CANARY_EMAIL})
+    res = https_client.post("/api/auth/verify", json={"email": CANARY_EMAIL, "code": outbox[0][1]})
+    captured = capsys.readouterr()
+    assert res.status_code == 500
+    assert "server.unhandled" in captured.out
+    assert CANARY_EMAIL not in res.text
+    assert CANARY_EMAIL not in captured.out + captured.err

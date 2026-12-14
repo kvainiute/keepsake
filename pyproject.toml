@@ -10,6 +10,7 @@ dependencies = [
     "psycopg[binary]>=3.3,<4",
     "stripe>=17,<18",
     "anthropic>=2.20,<3",
+    "httpx>=0.29,<1",
 ]
 
 [dependency-groups]
@@ -17,7 +18,6 @@ dev = [
     "alembic>=1.20,<2",
     "uvicorn>=0.57,<1",
     "pytest>=9,<10",
-    "httpx>=0.29,<1",
     "ruff>=0.17,<1",
 ]
 
