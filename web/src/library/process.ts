@@ -1,6 +1,9 @@
 import { localIsoFromMs, readJpegHeader, stripJpegMetadata } from './exif.ts'
 
 export const THUMB_MAX_EDGE = 512
+// Kept for viewing a photo and for finding faces: at 512px a third of the faces in group shots
+// were missed.
+export const LARGE_MAX_EDGE = 1600
 export const HEADER_BYTES = 512 * 1024
 
 export type ProcessedPhoto = {
@@ -11,6 +14,7 @@ export type ProcessedPhoto = {
   thumb: ArrayBuffer
   thumbWidth: number
   thumbHeight: number
+  largeImage?: ArrayBuffer
 }
 
 export type WorkerRequest = { file: File }
@@ -46,13 +50,17 @@ export async function processPhoto<I extends DecodedImage>(file: File, codec: Co
     original = orientation >= 5 ? { width: header.height, height: header.width } : { width: header.width, height: header.height }
   }
 
-  const hint = original && { size: fitWithin(original.width, original.height, THUMB_MAX_EDGE), orientation }
+  const hint = original && { size: fitWithin(original.width, original.height, LARGE_MAX_EDGE), orientation }
   const image = await codec.decode(file, hint)
   try {
     const { width, height } = original ?? image
     const size = fitWithin(width, height, THUMB_MAX_EDGE)
-    const encoded = await codec.encodeJpeg(image, size.width, size.height)
-    const thumb = stripJpegMetadata(new Uint8Array(encoded))
+    const thumb = stripJpegMetadata(new Uint8Array(await codec.encodeJpeg(image, size.width, size.height)))
+    const largeSize = fitWithin(width, height, LARGE_MAX_EDGE)
+    const largeImage =
+      largeSize.width > size.width
+        ? stripJpegMetadata(new Uint8Array(await codec.encodeJpeg(image, largeSize.width, largeSize.height))).buffer
+        : undefined
     return {
       contentHash,
       width,
@@ -61,6 +69,7 @@ export async function processPhoto<I extends DecodedImage>(file: File, codec: Co
       thumb: thumb.buffer,
       thumbWidth: size.width,
       thumbHeight: size.height,
+      ...(largeImage && { largeImage }),
     }
   } finally {
     image.close()

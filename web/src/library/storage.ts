@@ -1,7 +1,7 @@
 import type { ProcessedPhoto } from './process.ts'
 
 const DB_NAME = 'keepsake-library'
-const DB_VERSION = 1
+const DB_VERSION = 5
 const NEXT_PHOTO_NUMBER = 'nextPhotoNumber'
 const DEDUP_KEY = 'dedupKey'
 
@@ -19,22 +19,65 @@ type ThumbRecord = { id: string; bytes: ArrayBuffer }
 
 export function openLibrary(name = DB_NAME): Promise<IDBDatabase> {
   const open = indexedDB.open(name, DB_VERSION)
-  open.onupgradeneeded = () => {
+  open.onupgradeneeded = (event) => {
     const db = open.result
-    const photos = db.createObjectStore('photos', { keyPath: 'id' })
-    photos.createIndex('takenAt', 'takenAt')
-    db.createObjectStore('hashes')
-    db.createObjectStore('thumbs', { keyPath: 'id' })
-    db.createObjectStore('meta')
+    if (event.oldVersion < 1) {
+      const photos = db.createObjectStore('photos', { keyPath: 'id' })
+      photos.createIndex('takenAt', 'takenAt')
+      db.createObjectStore('hashes')
+      db.createObjectStore('thumbs', { keyPath: 'id' })
+      db.createObjectStore('meta')
+    }
+    if (event.oldVersion < 2) {
+      const faces = db.createObjectStore('faces', { keyPath: 'id' })
+      faces.createIndex('personId', 'personId')
+      faces.createIndex('photoId', 'photoId')
+      db.createObjectStore('people', { keyPath: 'id' })
+      db.createObjectStore('faceScans')
+    }
+    if (event.oldVersion < 3) {
+      const bodies = db.createObjectStore('bodies', { keyPath: 'id' })
+      bodies.createIndex('photoId', 'photoId')
+      db.createObjectStore('appearanceScans')
+      const photoPeople = db.createObjectStore('photoPeople', { keyPath: ['photoId', 'personId'] })
+      photoPeople.createIndex('personId', 'personId')
+      photoPeople.createIndex('status', 'status')
+      if (event.oldVersion >= 2) backfillFacePeople(open.transaction as IDBTransaction)
+    }
+    // Version 4 shipped to dev browsers in several shapes, so 5 checks each store instead of trusting it.
+    if (event.oldVersion < 5) {
+      if (db.objectStoreNames.contains('scanImages')) db.deleteObjectStore('scanImages')
+      for (const store of ['largeImages', 'faceCrops']) {
+        if (!db.objectStoreNames.contains(store)) db.createObjectStore(store, { keyPath: 'id' })
+      }
+    }
   }
-  return request(open)
+  return request(open).then((db) => {
+    // Lets a tab running newer code upgrade the schema instead of waiting on this connection.
+    db.onversionchange = () => db.close()
+    return db
+  })
+}
+
+function backfillFacePeople(tx: IDBTransaction) {
+  const photoPeople = tx.objectStore('photoPeople')
+  const cursor = tx.objectStore('faces').openCursor()
+  cursor.onsuccess = () => {
+    const c = cursor.result
+    if (!c) return
+    const { photoId, personId } = c.value as { photoId: string; personId: string | null }
+    if (personId) {
+      photoPeople.put({ photoId, personId, source: 'face', status: 'confirmed', score: 1, updatedAt: Date.now() })
+    }
+    c.continue()
+  }
 }
 
 export async function addPhoto(db: IDBDatabase, photo: ProcessedPhoto): Promise<{ id: string; added: boolean }> {
-  const { thumb, contentHash, ...rest } = photo
+  const { thumb, largeImage, contentHash, ...rest } = photo
   const dedupHash = await keyedHash(db, contentHash)
 
-  const tx = db.transaction(['photos', 'hashes', 'thumbs', 'meta'], 'readwrite')
+  const tx = db.transaction(['photos', 'hashes', 'thumbs', 'largeImages', 'meta'], 'readwrite')
   const hashes = tx.objectStore('hashes')
   const existing = await request<string | undefined>(hashes.get(dedupHash))
   if (existing) {
@@ -50,6 +93,7 @@ export async function addPhoto(db: IDBDatabase, photo: ProcessedPhoto): Promise<
   hashes.put(id, dedupHash)
   tx.objectStore('photos').put({ id, ...rest, addedAt: Date.now() } satisfies PhotoRecord)
   tx.objectStore('thumbs').put({ id, bytes: thumb } satisfies ThumbRecord)
+  if (largeImage) tx.objectStore('largeImages').put({ id, bytes: largeImage } satisfies ThumbRecord)
   await done(tx)
   return { id, added: true }
 }
@@ -65,12 +109,30 @@ export async function getThumb(db: IDBDatabase, id: string): Promise<Blob | unde
   return record && new Blob([record.bytes], { type: 'image/jpeg' })
 }
 
-// Keeps the id counter so a cleared-then-reimported photo never reuses an old pseudonym.
+// The larger copy faces are detected on; gone once the photo's faces are saved.
+export async function getLargeImage(db: IDBDatabase, id: string): Promise<Blob | undefined> {
+  const tx = db.transaction('largeImages', 'readonly')
+  const record = await request<ThumbRecord | undefined>(tx.objectStore('largeImages').get(id))
+  return record && new Blob([record.bytes], { type: 'image/jpeg' })
+}
+
+// Keeps the id counters so a cleared-then-reimported photo or person never reuses an old pseudonym.
 export async function clearLibrary(db: IDBDatabase): Promise<void> {
-  const tx = db.transaction(['photos', 'hashes', 'thumbs'], 'readwrite')
-  tx.objectStore('photos').clear()
-  tx.objectStore('hashes').clear()
-  tx.objectStore('thumbs').clear()
+  const stores = [
+    'photos',
+    'hashes',
+    'thumbs',
+    'largeImages',
+    'faces',
+    'faceCrops',
+    'people',
+    'faceScans',
+    'bodies',
+    'appearanceScans',
+    'photoPeople',
+  ]
+  const tx = db.transaction(stores, 'readwrite')
+  for (const store of stores) tx.objectStore(store).clear()
   await done(tx)
 }
 
@@ -100,14 +162,14 @@ async function loadDedupKey(db: IDBDatabase): Promise<CryptoKey> {
   return crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
 }
 
-function request<T>(req: IDBRequest<T>): Promise<T> {
+export function request<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => reject(req.error)
   })
 }
 
-function done(tx: IDBTransaction): Promise<void> {
+export function done(tx: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve()
     tx.onerror = () => reject(tx.error)

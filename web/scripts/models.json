@@ -1,0 +1,56 @@
+{
+  "source": "https://github.com/opencv/opencv_zoo",
+  "commit": "48b10fa505aeb51fbd127fc60a5c660040e823b7",
+  "files": [
+    {
+      "name": "face_detection_yunet_2026may.onnx",
+      "path": "models/face_detection_yunet/face_detection_yunet_2026may.onnx",
+      "sha256": "ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0",
+      "size": 229738,
+      "license": "MIT",
+      "upstream": "https://github.com/ShiqiYu/libfacedetection.train"
+    },
+    {
+      "name": "face_detection_yunet.LICENSE",
+      "path": "models/face_detection_yunet/LICENSE"
+    },
+    {
+      "name": "face_recognition_sface_2021dec.onnx",
+      "path": "models/face_recognition_sface/face_recognition_sface_2021dec.onnx",
+      "sha256": "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
+      "size": 38696353,
+      "license": "Apache-2.0",
+      "upstream": "https://github.com/zhongyy/SFace"
+    },
+    {
+      "name": "face_recognition_sface.LICENSE",
+      "path": "models/face_recognition_sface/LICENSE"
+    },
+    {
+      "name": "object_detection_nanodet_2022nov.onnx",
+      "path": "models/object_detection_nanodet/object_detection_nanodet_2022nov.onnx",
+      "sha256": "4b82da9944b88577175ee23a459dce2e26e6e4be573def65b1055dc2d9720186",
+      "size": 3800954,
+      "license": "Apache-2.0",
+      "upstream": "https://github.com/RangiLyu/nanodet",
+      "note": "NanoDet-Plus-m-1.5x 416, COCO; only the person class is used"
+    },
+    {
+      "name": "object_detection_nanodet.LICENSE",
+      "path": "models/object_detection_nanodet/LICENSE"
+    },
+    {
+      "name": "person_reid_youtu_2021nov_int8.onnx",
+      "path": "models/person_reid_youtureid/person_reid_youtu_2021nov_int8.onnx",
+      "sha256": "4757c4cb759b79030a9870abf29c064c2ee51e079a05700690800c81b16cf245",
+      "size": 26763574,
+      "license": "Apache-2.0",
+      "upstream": "https://github.com/ReID-Team/ReID_extra_testdata",
+      "note": "Licensed Apache-2.0 by opencv_zoo; the upstream repo itself carries no licence file"
+    },
+    {
+      "name": "person_reid_youtureid.LICENSE",
+      "path": "models/person_reid_youtureid/LICENSE"
+    }
+  ]
+}
