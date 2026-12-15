@@ -1,4 +1,4 @@
-import { type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, type MouseEvent, memo, type PointerEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MAX_PARTS } from './day/parts.ts'
 import { partScenes, type SceneCount } from './day/scenes.ts'
 import {
@@ -44,6 +44,51 @@ const TILE_SIZES = { Small: 64, Medium: 104, Large: 160 }
 type TileSize = keyof typeof TILE_SIZES
 const TILE_SIZE = 'keepsake.photoSize'
 
+type Slot = { part: string; before: string | null }
+
+type TileProps = {
+  id: string
+  src: string | undefined
+  selected: boolean
+  open: boolean
+  selecting: boolean
+  onPress: (e: PointerEvent, id: string) => void
+  onActivate: (e: MouseEvent, id: string) => void
+  onCheckDown: (e: PointerEvent, id: string) => void
+  onCheckClick: (e: MouseEvent, id: string) => void
+}
+
+const Tile = memo(function Tile({ id, src, selected, open, selecting, onPress, onActivate, onCheckDown, onCheckClick }: TileProps) {
+  return (
+    <li data-photo={id} className={[selected && 'selected', open && 'open'].filter(Boolean).join(' ') || undefined}>
+      <button
+        type="button"
+        className="day-photo"
+        aria-label={selecting ? `${selected ? 'Deselect' : 'Select'} ${id}` : `Open ${id}`}
+        onPointerDown={(e) => onPress(e, id)}
+        onClick={(e) => onActivate(e, id)}
+      >
+        {src && <img src={src} alt={id} loading="lazy" draggable={false} />}
+      </button>
+      <button
+        type="button"
+        className="day-check"
+        aria-label={`${selected ? 'Deselect' : 'Select'} ${id}`}
+        aria-pressed={selected}
+        onPointerDown={(e) => {
+          e.stopPropagation()
+          onCheckDown(e, id)
+        }}
+        onClick={(e) => onCheckClick(e, id)}
+      >
+        <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+          <path d="M2.5 6.2 5 8.5l4.5-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+    </li>
+  )
+})
+
 function loadTileSize(): TileSize {
   const saved = localStorage.getItem(TILE_SIZE)
   return saved && saved in TILE_SIZES ? (saved as TileSize) : 'Medium'
@@ -57,7 +102,6 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
   const [gesture, setGesture] = useState<Gesture | null>(null)
   const carried = new Set(gesture?.kind === 'carry' ? gesture.ids : [])
   const [carryOver, setCarryOver] = useState<string | null>(null)
-  const [pointerAt, setPointerAt] = useState({ x: 0, y: 0 })
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [groupName, setGroupName] = useState('')
   const [error, setError] = useState('')
@@ -68,7 +112,9 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
   const thumb = useThumbUrls(db)
   const pointer = useRef({ x: 0, y: 0 })
   const swallowClick = useRef(false)
-  const [insertAt, setInsertAt] = useState<{ photo: string; side: 'before' | 'after' } | null>(null)
+  const [insertAt, setInsertAt] = useState<Slot | null>(null)
+  const ghost = useRef<HTMLDivElement>(null)
+  const lastSwept = useRef<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -109,6 +155,7 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
       pointer.current = { x: e.clientX, y: e.clientY }
       if (!gesture.active && Math.hypot(e.clientX - gesture.x, e.clientY - gesture.y) > MOVE_PX) {
         setGesture({ ...gesture, active: true })
+        if (gesture.kind === 'carry') setInsertAt(originOf(gesture.ids))
       }
     }
     const end = (e: globalThis.PointerEvent) => {
@@ -116,17 +163,18 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
         swallowClick.current = true
         setTimeout(() => (swallowClick.current = false))
         if (gesture.kind === 'carry') {
-          const to = partAt(e.clientX, e.clientY)
           const ids = gesture.ids
-          const at = insertionAt(e.clientX, e.clientY)
-          const target = day?.parts.find((p) => p.id === (at?.part ?? to))
-          if (at) void change(() => placePhotos(db, ids, at.part, at.before), true)
-          else if (to && target && ids.some((id) => !target.photoIds.includes(id))) void change(() => movePhotosToPart(db, ids, to), true)
+          const to = outlinePartAt(e.clientX, e.clientY)
+          const at = to ? null : insertAt
+          const origin = originOf(ids)
+          if (to) void change(() => movePhotosToPart(db, ids, to), true)
+          else if (at && !(origin && at.part === origin.part && at.before === origin.before)) void change(() => placePhotos(db, ids, at.part, at.before), true)
         }
       }
       setGesture(null)
       setCarryOver(null)
       setInsertAt(null)
+      lastSwept.current = null
     }
     const tick = () => {
       const { x, y } = pointer.current
@@ -135,11 +183,16 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
         if (by) window.scrollBy(0, Math.max(-30, Math.min(30, by / 2)))
         if (gesture.kind === 'sweep') {
           const id = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-photo]')?.dataset.photo
-          if (id) setSelected(new Set([...gesture.base, ...between(gesture.start, id)]))
+          if (id && id !== lastSwept.current) {
+            lastSwept.current = id
+            setSelected(new Set([...gesture.base, ...between(gesture.start, id)]))
+          }
         } else {
-          setCarryOver(partAt(x, y))
-          setInsertAt(insertionAt(x, y))
-          setPointerAt({ x, y })
+          if (ghost.current) ghost.current.style.transform = `translate(${x + 12}px, ${y + 12}px)`
+          const over = outlinePartAt(x, y)
+          setCarryOver((c) => (c === over ? c : over))
+          const at = over ? null : insertionAt(x, y)
+          if (at !== 'keep') setInsertAt((s) => (s?.part === at?.part && s?.before === at?.before ? s : at))
         }
       }
       frame = requestAnimationFrame(tick)
@@ -163,22 +216,33 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
     return () => window.removeEventListener('keydown', onKey)
   }, [selected.size])
 
-  // Where carried photos would land: before a photo, or at the end of its part when past the last one.
-  function insertionAt(x: number, y: number): { part: string; before: string | null; photo: string; side: 'before' | 'after' } | null {
-    const el = document.elementFromPoint(x, y)?.closest<HTMLElement>('.day-timeline [data-photo]')
-    const photo = el?.dataset.photo
-    const part = el?.closest<HTMLElement>('[data-part]')?.dataset.part
-    if (!el || !photo || !part || carried.has(photo)) return null
-    const r = el.getBoundingClientRect()
-    const side = x < r.left + r.width / 2 ? 'before' : 'after'
-    const ids = day?.parts.find((p) => p.id === part)?.photoIds ?? []
-    const before = side === 'before' ? photo : (ids.slice(ids.indexOf(photo) + 1).find((id) => !carried.has(id)) ?? null)
-    return { part, before, photo, side }
+  function originOf(ids: string[]): Slot | null {
+    const part = day?.parts.find((p) => p.photoIds.includes(ids[0]))
+    if (!part) return null
+    const rest = part.photoIds.slice(part.photoIds.indexOf(ids[0]))
+    return { part: part.id, before: rest.find((id) => !ids.includes(id)) ?? null }
   }
 
-  function partAt(x: number, y: number): string | null {
-    return document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-part]')?.dataset.part ?? null
+  // Over a photo: before or after it. Anywhere else in a part: its end. Over the gap itself: unchanged.
+  function insertionAt(x: number, y: number): Slot | 'keep' | null {
+    const el = document.elementFromPoint(x, y)
+    if (!el) return null
+    if (el.closest('.day-slot')) return 'keep'
+    const part = el.closest<HTMLElement>('.day-timeline [data-part]')?.dataset.part
+    if (!part) return null
+    const tile = el.closest<HTMLElement>('li[data-photo]')
+    const photo = tile?.dataset.photo
+    if (!tile || !photo) return { part, before: null }
+    const r = tile.getBoundingClientRect()
+    if (x < r.left + r.width / 2) return { part, before: photo }
+    const ids = day?.parts.find((p) => p.id === part)?.photoIds ?? []
+    return { part, before: ids.slice(ids.indexOf(photo) + 1).find((id) => !carried.has(id)) ?? null }
   }
+
+  function outlinePartAt(x: number, y: number): string | null {
+    return document.elementFromPoint(x, y)?.closest<HTMLElement>('.day-outline [data-part]')?.dataset.part ?? null
+  }
+
 
   function clear() {
     setSelected(new Set())
@@ -285,54 +349,49 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
     void change(() => newPartFrom(db, chosen, groupName.trim()), true)
   }
 
+  const handlers = useRef({ press, activate, sweepFrom, checkClick })
+  useEffect(() => {
+    handlers.current = { press, activate, sweepFrom, checkClick }
+  })
+  const onPress = useCallback((e: PointerEvent, id: string) => handlers.current.press(e, id), [])
+  const onActivate = useCallback((e: MouseEvent, id: string) => handlers.current.activate(e, id), [])
+  const onCheckDown = useCallback((e: PointerEvent, id: string) => handlers.current.sweepFrom(e, id), [])
+  const onCheckClick = useCallback((e: MouseEvent, id: string) => handlers.current.checkClick(e, id), [])
+
+  function checkClick(e: MouseEvent, id: string) {
+    if (swallowClick.current) {
+      swallowClick.current = false
+      return
+    }
+    if (e.shiftKey && anchor) setSelected(new Set([...selected, ...between(anchor, id)]))
+    else toggle(id)
+  }
+
   const tile = (id: string) => (
-    <li
+    <Tile
       key={id}
-      data-photo={id}
-      className={
-        [
-          selected.has(id) && 'selected',
-          openId === id && 'open',
-          carrying && carried.has(id) && 'carried',
-          carrying && insertAt?.photo === id && `insert-${insertAt.side}`,
-        ]
-          .filter(Boolean)
-          .join(' ') || undefined
-      }
-    >
-      <button
-        type="button"
-        className="day-photo"
-        aria-label={selected.size ? `${selected.has(id) ? 'Deselect' : 'Select'} ${id}` : `Open ${id}`}
-        onPointerDown={(e) => press(e, id)}
-        onClick={(e) => activate(e, id)}
-      >
-        {thumb(id) && <img src={thumb(id)} alt={id} loading="lazy" draggable={false} />}
-      </button>
-      <button
-        type="button"
-        className="day-check"
-        aria-label={`${selected.has(id) ? 'Deselect' : 'Select'} ${id}`}
-        aria-pressed={selected.has(id)}
-        onPointerDown={(e) => {
-          e.stopPropagation()
-          sweepFrom(e, id)
-        }}
-        onClick={(e) => {
-          if (swallowClick.current) {
-            swallowClick.current = false
-            return
-          }
-          if (e.shiftKey && anchor) setSelected(new Set([...selected, ...between(anchor, id)]))
-          else toggle(id)
-        }}
-      >
-        <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
-          <path d="M2.5 6.2 5 8.5l4.5-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      </button>
-    </li>
+      id={id}
+      src={thumb(id)}
+      selected={selected.has(id)}
+      open={openId === id}
+      selecting={selected.size > 0}
+      onPress={onPress}
+      onActivate={onActivate}
+      onCheckDown={onCheckDown}
+      onCheckClick={onCheckClick}
+    />
   )
+
+  function gridOf(part: DayPart) {
+    if (!carrying) return part.photoIds.map(tile)
+    const shown = part.photoIds.filter((id) => !carried.has(id))
+    const items = shown.map(tile)
+    if (insertAt?.part === part.id) {
+      const at = insertAt.before ? shown.indexOf(insertAt.before) : -1
+      items.splice(at < 0 ? items.length : at, 0, <li key="slot" className="day-slot" aria-hidden="true" />)
+    }
+    return items
+  }
 
   return (
     <section className={selected.size ? 'card day-parts selecting' : 'card day-parts'} style={{ '--tile': `${TILE_SIZES[tileSize]}px` } as CSSProperties}>
@@ -456,7 +515,7 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
                 key={part.id}
                 id={`part-${part.id}`}
                 data-part={part.id}
-                className={['day-part', part.skipped && 'skipped', carrying && carryOver === part.id && 'carry-target'].filter(Boolean).join(' ')}
+                className={['day-part', part.skipped && 'skipped'].filter(Boolean).join(' ')}
                 aria-label={name(part, i)}
               >
                 <header className="day-head">
@@ -487,16 +546,21 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
                     </button>
                   )}
                 </header>
-                <ul className="day-grid">{part.photoIds.map(tile)}</ul>
+                <ul className="day-grid">{gridOf(part)}</ul>
               </section>
             ))}
           </div>
         </div>
       )}
       {carrying && (
-        <div className="day-carry" style={{ left: pointerAt.x + 14, top: pointerAt.y + 14 }}>
-          Move {carried.size === 1 ? 'photo' : `${carried.size} photos`}
-          {carryOver && ` to ${name(parts.find((p) => p.id === carryOver) ?? parts[0], parts.findIndex((p) => p.id === carryOver))}`}
+        <div className="day-carry" ref={ghost} style={{ transform: `translate(${gesture.x + 12}px, ${gesture.y + 12}px)` }}>
+          {thumb(gesture.ids[0]) && <img src={thumb(gesture.ids[0])} alt="" />}
+          {carried.size > 1 && <span className="day-carry-count">{carried.size}</span>}
+          {carryOver && (
+            <span className="day-carry-to">
+              To {name(parts.find((p) => p.id === carryOver) ?? parts[0], parts.findIndex((p) => p.id === carryOver))}
+            </span>
+          )}
         </div>
       )}
       {chosen.length > 0 && (
