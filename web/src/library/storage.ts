@@ -12,6 +12,8 @@ export type PhotoRecord = {
   takenAt: string
   // Missing on photos imported before it was recorded; adding them again fills it in.
   timeSource?: 'camera' | 'file'
+  // The original file's name (with its folder path when known); kept only in this browser.
+  fileName?: string
   thumbWidth: number
   thumbHeight: number
   addedAt: number
@@ -81,7 +83,7 @@ function backfillFacePeople(tx: IDBTransaction) {
   }
 }
 
-export async function addPhoto(db: IDBDatabase, photo: ProcessedPhoto): Promise<{ id: string; added: boolean }> {
+export async function addPhoto(db: IDBDatabase, photo: ProcessedPhoto, fileName?: string): Promise<{ id: string; added: boolean }> {
   const { thumb, largeImage, contentHash, ...rest } = photo
   const dedupHash = await keyedHash(db, contentHash)
 
@@ -91,7 +93,13 @@ export async function addPhoto(db: IDBDatabase, photo: ProcessedPhoto): Promise<
   if (existing) {
     const photos = tx.objectStore('photos')
     const record = await request<PhotoRecord | undefined>(photos.get(existing))
-    if (record && !record.timeSource) photos.put({ ...record, takenAt: rest.takenAt, timeSource: rest.timeSource })
+    if (record && (!record.timeSource || (fileName && !record.fileName))) {
+      photos.put({
+        ...record,
+        ...(record.timeSource ? {} : { takenAt: rest.takenAt, timeSource: rest.timeSource }),
+        ...(fileName && !record.fileName ? { fileName } : {}),
+      })
+    }
     await done(tx)
     return { id: existing, added: false }
   }
@@ -102,7 +110,7 @@ export async function addPhoto(db: IDBDatabase, photo: ProcessedPhoto): Promise<
 
   const id = `photo_${n}`
   hashes.put(id, dedupHash)
-  tx.objectStore('photos').put({ id, ...rest, addedAt: Date.now() } satisfies PhotoRecord)
+  tx.objectStore('photos').put({ id, ...rest, ...(fileName ? { fileName } : {}), addedAt: Date.now() } satisfies PhotoRecord)
   tx.objectStore('thumbs').put({ id, bytes: thumb } satisfies ThumbRecord)
   if (largeImage) tx.objectStore('largeImages').put({ id, bytes: largeImage } satisfies ThumbRecord)
   await done(tx)

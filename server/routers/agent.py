@@ -29,7 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from server.album_plan import LAYOUT_SLOTS, MAX_SPREADS, AlbumPlan, check_plan, known_photo_ids
+from server.album_plan import AlbumPlan, AlbumSpec, check_plan, known_photo_ids
 from server.auth import current_user, now
 from server.config import get_settings
 from server.db import get_session
@@ -124,6 +124,7 @@ class StartRunRequest(BaseModel):
     # People replaced by ids and the rest lowercased, e.g. "album for P3, 40 photos, skip dancing".
     instruction: str = Field(min_length=1, max_length=2000)
     library_summary: LibrarySummary
+    album: AlbumSpec
 
     @field_validator("instruction")
     @classmethod
@@ -160,13 +161,15 @@ on scene labels, which are approximate hints. Without parts, cover every scene w
 count instead. When a search's total is larger than what it returned, narrow it by part, scene or \
 person rather than assuming you saw everything.
 
-Arrange spreads by part, then by order (the photo's position in the day by camera time). Photos \
-without an order have no reliable time: keep them within their part.
+The request gives the user's physical album: how many pages it has and how many prints fit on a page. \
+Fill every page, using up to that many photos per page, unless the library or the user's instruction \
+calls for fewer photos. Arrange pages by part, then by order (the photo's position in the day by \
+camera time); a page may hold photos from neighbouring parts. Photos without an order have no reliable \
+time: keep them within their part.
 
 When the album is ready, call {SUBMIT_TOOL}. Rules for the plan:
 - Use only photo ids that a tool returned in this conversation, each at most once.
-- Layouts and their photo counts: {", ".join(f"{k}={v}" for k, v in LAYOUT_SLOTS.items())}.
-- Between 1 and {MAX_SPREADS} spreads, in the order they should appear.
+- Pages in the order they appear, at most the album's page count, each with 1 to photos_per_page photos.
 If the server rejects a plan it tells you why; fix those problems and submit again.
 
 Follow the user's instruction about who, how many photos, and what to leave out. Every reply must \
@@ -222,20 +225,17 @@ TOOLS: list[dict[str, Any]] = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "spreads": {
+                "pages": {
                     "type": "array",
                     "items": {
                         "type": "object",
-                        "properties": {
-                            "layout": {"type": "string", "enum": list(LAYOUT_SLOTS)},
-                            "photo_ids": {"type": "array", "items": {"type": "string"}},
-                        },
-                        "required": ["layout", "photo_ids"],
+                        "properties": {"photo_ids": {"type": "array", "items": {"type": "string"}}},
+                        "required": ["photo_ids"],
                         "additionalProperties": False,
                     },
                 }
             },
-            "required": ["spreads"],
+            "required": ["pages"],
             "additionalProperties": False,
         },
     },
@@ -286,8 +286,10 @@ def call_model(messages: list[dict[str, Any]]) -> ModelReply:
 
 def _first_user_turn(request: dict[str, Any]) -> list[dict[str, Any]]:
     summary = json.dumps(request["library_summary"], sort_keys=True, separators=(",", ":"))
+    album = json.dumps(request["album"], sort_keys=True, separators=(",", ":"))
     text = (
         f"<instruction>{request['instruction']}</instruction>\n<library_summary>{summary}</library_summary>"
+        f"\n<album>{album}</album>"
     )
     return [{"type": "text", "text": text}]
 
@@ -384,6 +386,7 @@ def _record_step(
     request: dict[str, Any],
     reply: ModelReply,
     known_ids: set[str],
+    album: AlbumSpec,
 ) -> StepResponse:
     tool_uses = _tool_uses(reply.content)
     browser_calls = [t for t in tool_uses if t["name"] in BROWSER_TOOLS]
@@ -398,7 +401,7 @@ def _record_step(
     elif any(t["name"] not in BROWSER_TOOLS and t["name"] != SUBMIT_TOOL for t in tool_uses):
         status, error_code = "failed", "unknown_tool"
     elif submits:
-        plan, validation_errors = check_plan(submits[-1]["input"], known_ids)
+        plan, validation_errors = check_plan(submits[-1]["input"], known_ids, album)
         if len(submits) > 1:
             validation_errors.insert(0, f"submit {SUBMIT_TOOL} once per reply")
         if not validation_errors:
@@ -476,7 +479,11 @@ def start_run(
     session.commit()
     log_event("agent.run.started", user_id=user.id, run_id=run.id)
 
-    request = {"instruction": body.instruction, "library_summary": body.library_summary.model_dump()}
+    request = {
+        "instruction": body.instruction,
+        "library_summary": body.library_summary.model_dump(),
+        "album": body.album.model_dump(),
+    }
     try:
         reply = call_model(_messages([], request))
     except ModelUnavailable as exc:
@@ -492,7 +499,7 @@ def start_run(
         )
         raise HTTPException(status_code=502, detail="Agent is unavailable, no credit was used") from None
     try:
-        return _record_step(session, run, 0, request, reply, set())
+        return _record_step(session, run, 0, request, reply, set(), body.album)
     except Exception:
         session.rollback()
         _refund_credit(session, entitlement_id)
@@ -518,8 +525,8 @@ def next_step(
     steps = list(
         session.scalars(select(AgentStep).where(AgentStep.run_id == run.id).order_by(AgentStep.index))
     )
-    if not steps:
-        raise HTTPException(status_code=409, detail="Run has no steps")
+    if not steps or "album" not in steps[0].request:
+        raise HTTPException(status_code=409, detail="Run has no steps or predates album details")
     previous = steps[-1]
     pending = [c["id"] for c in previous.tool_calls if c["name"] in BROWSER_TOOLS]
     posted = [r.tool_call_id for r in body.tool_results]
@@ -580,7 +587,9 @@ def next_step(
     ]
     known_ids = known_photo_ids(browser_results)
     try:
-        return _record_step(session, run, index, request, reply, known_ids)
+        return _record_step(
+            session, run, index, request, reply, known_ids, AlbumSpec(**steps[0].request["album"])
+        )
     except Exception:
         session.rollback()
         _release_step(session, run.id, index)

@@ -1,11 +1,12 @@
 import pytest
 from sqlalchemy import select
 
-from server.album_plan import MAX_SPREADS, check_plan
+from server.album_plan import AlbumSpec, check_plan
 from server.db import _session_factory
 from server.models import AgentRun, AgentStep
 from server.routers import agent
 from tests.agent_helpers import (
+    ALBUM,
     SUMMARY,
     ScriptedModel,
     credits_left,
@@ -16,7 +17,7 @@ from tests.agent_helpers import (
     submit,
 )
 
-START = {"instruction": "album for P3, 40 photos, skip dancing", "library_summary": SUMMARY}
+START = {"instruction": "album for P3, 40 photos, skip dancing", "library_summary": SUMMARY, "album": ALBUM}
 
 
 @pytest.fixture
@@ -41,7 +42,7 @@ def _run(run_id: str) -> AgentRun:
 
 def test_full_run_returns_validated_plan(https_client, monkeypatch, model):
     user_id = sign_in(https_client, monkeypatch, credits=3)
-    scripted = model(reply(search()), reply(submit(("pair", ["photo_1", "photo_2"]), ("full", ["photo_3"]))))
+    scripted = model(reply(search()), reply(submit(["photo_1", "photo_2"], ["photo_3"])))
 
     first = https_client.post("/api/agent/runs", json=START)
     assert first.status_code == 200
@@ -56,9 +57,9 @@ def test_full_run_returns_validated_plan(https_client, monkeypatch, model):
     done = second.json()
     assert done["status"] == "done"
     assert done["album_plan"] == {
-        "spreads": [
-            {"layout": "pair", "photo_ids": ["photo_1", "photo_2"]},
-            {"layout": "full", "photo_ids": ["photo_3"]},
+        "pages": [
+            {"photo_ids": ["photo_1", "photo_2"]},
+            {"photo_ids": ["photo_3"]},
         ]
     }
     assert credits_left(user_id) == 2  # one credit per run, not per step
@@ -82,8 +83,8 @@ def test_rejected_plan_goes_back_to_the_model(https_client, monkeypatch, model):
     sign_in(https_client, monkeypatch)
     scripted = model(
         reply(search()),
-        reply(submit(("pair", ["photo_1", "photo_1"]), ("trio", ["photo_2", "photo_99"]))),
-        reply(submit(("pair", ["photo_1", "photo_2"]), call_id="toolu_s2")),
+        reply(submit(["photo_1", "photo_1"], ["photo_2", "photo_99", "photo_3"])),
+        reply(submit(["photo_1", "photo_2"], call_id="toolu_s2")),
     )
     run_id = https_client.post("/api/agent/runs", json=START).json()["run_id"]
     rejected = https_client.post(
@@ -94,7 +95,7 @@ def test_rejected_plan_goes_back_to_the_model(https_client, monkeypatch, model):
     errors = rejected["validation_errors"]
     assert any("photo_1 is already used" in e for e in errors)
     assert any("photo_99 was not returned" in e for e in errors)
-    assert any("'trio' has 3 slot(s), got 2" in e for e in errors)
+    assert any("at most 2 photos fit a page, got 3" in e for e in errors)
 
     done = https_client.post(f"/api/agent/runs/{run_id}/steps", json={"tool_results": []}).json()
     assert done["status"] == "done"
@@ -108,8 +109,8 @@ def test_ids_quoted_in_errors_do_not_become_known(https_client, monkeypatch, mod
     sign_in(https_client, monkeypatch)
     model(
         reply(search()),
-        reply(submit(("full", ["photo_99"]))),
-        reply(submit(("full", ["photo_99"]), call_id="toolu_s2")),
+        reply(submit(["photo_99"])),
+        reply(submit(["photo_99"], call_id="toolu_s2")),
     )
     run_id = https_client.post("/api/agent/runs", json=START).json()["run_id"]
     https_client.post(f"/api/agent/runs/{run_id}/steps", json={"tool_results": [photos_result()]})
@@ -179,7 +180,7 @@ def test_model_failure_on_start_refunds_the_credit(https_client, monkeypatch, mo
 
 def test_model_failure_on_step_can_be_retried(https_client, monkeypatch, model):
     sign_in(https_client, monkeypatch)
-    model(reply(search()), agent.ModelUnavailable("APIConnectionError"), reply(submit(("full", ["photo_1"]))))
+    model(reply(search()), agent.ModelUnavailable("APIConnectionError"), reply(submit(["photo_1"])))
     run_id = https_client.post("/api/agent/runs", json=START).json()["run_id"]
     step = {"tool_results": [photos_result()]}
     assert https_client.post(f"/api/agent/runs/{run_id}/steps", json=step).status_code == 502
@@ -350,25 +351,53 @@ def test_tool_error_result_is_accepted(https_client, monkeypatch, model):
 
 def test_plan_checks():
     known = {f"photo_{i}" for i in range(1, 400)}
+    album = AlbumSpec(pages=3, photos_per_page=4)
     ok, errors = check_plan(
-        {"spreads": [{"layout": "grid", "photo_ids": ["photo_1", "photo_2", "photo_3", "photo_4"]}]}, known
+        {"pages": [{"photo_ids": ["photo_1", "photo_2", "photo_3", "photo_4"]}]}, known, album
     )
     assert ok is not None and errors == []
 
-    _, errors = check_plan({"spreads": []}, known)
-    assert errors == ["spreads: the album needs at least one spread"]
+    _, errors = check_plan({"pages": []}, known, album)
+    assert errors == ["pages: the album needs at least one page"]
 
-    many = [{"layout": "full", "photo_ids": [f"photo_{i}"]} for i in range(1, MAX_SPREADS + 2)]
-    _, errors = check_plan({"spreads": many}, known)
-    assert errors == [f"spreads: at most {MAX_SPREADS} spreads, got {MAX_SPREADS + 1}"]
+    many = [{"photo_ids": [f"photo_{i}"]} for i in range(1, 5)]
+    _, errors = check_plan({"pages": many}, known, album)
+    assert errors == ["pages: the album has 3 pages, got 4"]
 
-    _, errors = check_plan({"spreads": [{"layout": "full", "photo_ids": ["Jane.jpg"]}]}, known)
-    assert errors == ["spreads.0.photo_ids.0: not a photo id (expected photo_<number>)"]
+    full = [f"photo_{i}" for i in range(1, 6)]
+    _, errors = check_plan({"pages": [{"photo_ids": full}, {"photo_ids": []}]}, known, album)
+    assert errors == [
+        "pages.0: at most 4 photos fit a page, got 5",
+        "pages.1: a page needs at least one photo",
+    ]
+
+    _, errors = check_plan({"pages": [{"photo_ids": ["Jane.jpg"]}]}, known, album)
+    assert errors == ["pages.0.photo_ids.0: not a photo id (expected photo_<number>)"]
     assert "Jane" not in errors[0]
 
-    plan, errors = check_plan({"spreads": [{"layout": "collage", "photo_ids": []}], "title": "x"}, known)
+    plan, errors = check_plan({"pages": [{"photo_ids": "photo_1"}], "title": "x"}, known, album)
     assert plan is None
-    assert {e.split(":")[0] for e in errors} == {"spreads.0.layout", "plan"}
+    assert {e.split(":")[0] for e in errors} == {"pages.0.photo_ids", "plan"}
 
-    _, errors = check_plan({"spreads": [{"layout": "full", "photo_ids": ["photo_1"], "Jane": 1}]}, known)
-    assert errors == ["spreads.0: unexpected field"]
+    _, errors = check_plan({"pages": [{"photo_ids": ["photo_1"], "Jane": 1}]}, known, album)
+    assert errors == ["pages.0: unexpected field"]
+
+
+@pytest.mark.parametrize(
+    "album",
+    [
+        None,
+        {"pages": 0, "photos_per_page": 2},
+        {"pages": 201, "photos_per_page": 2},
+        {"pages": 20, "photos_per_page": 41},
+        {"pages": "20", "photos_per_page": 2},
+        {"pages": 20, "photos_per_page": 2, "title": "Our wedding"},
+    ],
+)
+def test_album_details_must_be_page_counts_only(https_client, monkeypatch, model, album):
+    sign_in(https_client, monkeypatch)
+    model()
+    body = (
+        {**START, "album": album} if album is not None else {k: v for k, v in START.items() if k != "album"}
+    )
+    assert https_client.post("/api/agent/runs", json=body).status_code == 422

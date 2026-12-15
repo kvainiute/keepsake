@@ -219,21 +219,30 @@ def _agent_db_dump() -> str:
 
 def test_agent_rejects_names_and_files_without_logging_or_storing_them(https_client, monkeypatch, capsys):
     from server.routers import agent
-    from tests.agent_helpers import SUMMARY, ScriptedModel, reply, search, sign_in
+    from tests.agent_helpers import ALBUM, SUMMARY, ScriptedModel, reply, search, sign_in
 
     sign_in(https_client, monkeypatch, credits=2, email=CANARY_EMAIL)
     scripted = ScriptedModel(reply(search()))
     monkeypatch.setattr(agent, "call_model", scripted)
 
     bad_start = [
-        {"instruction": f"album for {AGENT_CANARY_NAME} and P3", "library_summary": SUMMARY},
-        {"instruction": f"start with {AGENT_CANARY_FILE}", "library_summary": SUMMARY},
-        {"instruction": "album for P3", "library_summary": {"photos": 3, "people": {AGENT_CANARY_NAME: 3}}},
-        {"instruction": f"{AGENT_CANARY_NAME} wants an album with P3", "library_summary": SUMMARY},
-        {"instruction": f"album for P3. {AGENT_CANARY_NAME} too", "library_summary": SUMMARY},
+        {"instruction": f"album for {AGENT_CANARY_NAME} and P3", "library_summary": SUMMARY, "album": ALBUM},
+        {"instruction": f"start with {AGENT_CANARY_FILE}", "library_summary": SUMMARY, "album": ALBUM},
+        {
+            "instruction": "album for P3",
+            "library_summary": {"photos": 3, "people": {AGENT_CANARY_NAME: 3}},
+            "album": ALBUM,
+        },
+        {
+            "instruction": f"{AGENT_CANARY_NAME} wants an album with P3",
+            "library_summary": SUMMARY,
+            "album": ALBUM,
+        },
+        {"instruction": f"album for P3. {AGENT_CANARY_NAME} too", "library_summary": SUMMARY, "album": ALBUM},
         {
             "instruction": "album for P3",
             "library_summary": {**SUMMARY, "parts": [{"part": 1, "photos": 3, "label": AGENT_CANARY_NAME}]},
+            "album": ALBUM,
         },
         {
             "instruction": "album for P3",
@@ -241,12 +250,18 @@ def test_agent_rejects_names_and_files_without_logging_or_storing_them(https_cli
                 **SUMMARY,
                 "parts": [{"part": 1, "photos": 3, "scenes": {AGENT_CANARY_NAME.lower(): 3}}],
             },
+            "album": ALBUM,
+        },
+        {
+            "instruction": "album for P3",
+            "library_summary": SUMMARY,
+            "album": {**ALBUM, "title": f"{AGENT_CANARY_NAME}'s wedding"},
         },
     ]
     responses = [https_client.post("/api/agent/runs", json=b) for b in bad_start]
 
     run_id = https_client.post(
-        "/api/agent/runs", json={"instruction": "album for P3", "library_summary": SUMMARY}
+        "/api/agent/runs", json={"instruction": "album for P3", "library_summary": SUMMARY, "album": ALBUM}
     ).json()["run_id"]
     for content in (
         {"photos": [{"id": "photo_1", "name": AGENT_CANARY_NAME}]},
@@ -278,17 +293,26 @@ def test_agent_rejects_names_and_files_without_logging_or_storing_them(https_cli
 
 def test_agent_logs_no_instruction_or_plan(https_client, monkeypatch, capsys):
     from server.routers import agent
-    from tests.agent_helpers import SUMMARY, ScriptedModel, photos_result, reply, search, sign_in, submit
+    from tests.agent_helpers import (
+        ALBUM,
+        SUMMARY,
+        ScriptedModel,
+        photos_result,
+        reply,
+        search,
+        sign_in,
+        submit,
+    )
 
     sign_in(https_client, monkeypatch)
     instruction = "album for P3 zzcanaryinstruction skip dancing"
     monkeypatch.setattr(
         agent,
         "call_model",
-        ScriptedModel(reply(search()), reply(submit(("full", ["photo_2"])))),
+        ScriptedModel(reply(search()), reply(submit(["photo_2"]))),
     )
     run_id = https_client.post(
-        "/api/agent/runs", json={"instruction": instruction, "library_summary": SUMMARY}
+        "/api/agent/runs", json={"instruction": instruction, "library_summary": SUMMARY, "album": ALBUM}
     ).json()["run_id"]
     done = https_client.post(f"/api/agent/runs/{run_id}/steps", json={"tool_results": [photos_result()]})
     assert done.json()["status"] == "done"
@@ -304,7 +328,7 @@ def test_agent_model_error_logs_no_provider_message(https_client, monkeypatch, c
     import httpx
 
     from server.routers import agent
-    from tests.agent_helpers import SUMMARY, credits_left, sign_in
+    from tests.agent_helpers import ALBUM, SUMMARY, credits_left, sign_in
 
     user_id = sign_in(https_client, monkeypatch)
     sent: dict = {}
@@ -325,7 +349,7 @@ def test_agent_model_error_logs_no_provider_message(https_client, monkeypatch, c
 
     monkeypatch.setattr(agent.anthropic, "Anthropic", FakeClient)
     res = https_client.post(
-        "/api/agent/runs", json={"instruction": "album for P3", "library_summary": SUMMARY}
+        "/api/agent/runs", json={"instruction": "album for P3", "library_summary": SUMMARY, "album": ALBUM}
     )
 
     captured = capsys.readouterr()
@@ -359,7 +383,7 @@ def test_old_agent_steps_are_purged(https_client, monkeypatch):
     from server.db import _session_factory
     from server.models import AgentRun, AgentStep
     from server.routers import agent
-    from tests.agent_helpers import SUMMARY, ScriptedModel, reply, search, sign_in
+    from tests.agent_helpers import ALBUM, SUMMARY, ScriptedModel, reply, search, sign_in
 
     user_id = sign_in(https_client, monkeypatch)
     with _session_factory()() as s:
@@ -376,7 +400,9 @@ def test_old_agent_steps_are_purged(https_client, monkeypatch):
         )
         s.commit()
     monkeypatch.setattr(agent, "call_model", ScriptedModel(reply(search())))
-    https_client.post("/api/agent/runs", json={"instruction": "album for P3", "library_summary": SUMMARY})
+    https_client.post(
+        "/api/agent/runs", json={"instruction": "album for P3", "library_summary": SUMMARY, "album": ALBUM}
+    )
     with _session_factory()() as s:
         assert [st.index for st in s.scalars(select(AgentStep))] == [0]
         assert s.scalar(select(AgentStep.run_id)) != old.id
@@ -384,14 +410,14 @@ def test_old_agent_steps_are_purged(https_client, monkeypatch):
 
 def test_agent_quality_and_error_results_carry_nothing_else(https_client, monkeypatch, capsys):
     from server.routers import agent
-    from tests.agent_helpers import SUMMARY, ScriptedModel, reply, sign_in, tool_use
+    from tests.agent_helpers import ALBUM, SUMMARY, ScriptedModel, reply, sign_in, tool_use
 
     sign_in(https_client, monkeypatch, credits=1, email=CANARY_EMAIL)
     quality = tool_use("toolu_q", "get_photo_quality", {"photo_ids": ["photo_1"]})
     scripted = ScriptedModel(reply(quality))
     monkeypatch.setattr(agent, "call_model", scripted)
     run_id = https_client.post(
-        "/api/agent/runs", json={"instruction": "album for P3", "library_summary": SUMMARY}
+        "/api/agent/runs", json={"instruction": "album for P3", "library_summary": SUMMARY, "album": ALBUM}
     ).json()["run_id"]
 
     bad = [

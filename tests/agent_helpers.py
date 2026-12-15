@@ -18,6 +18,9 @@ SUMMARY = {
 }
 
 
+ALBUM = {"pages": 20, "photos_per_page": 2}
+
+
 def sign_in(client, monkeypatch, credits: int | None = 1, email: str = "agent@example.com") -> str:
     monkeypatch.setattr(get_settings(), "anthropic_api_key", "sk-ant-test")
     with _session_factory()() as s:
@@ -71,10 +74,8 @@ def search(call_id: str = "toolu_1") -> dict[str, Any]:
     )
 
 
-def submit(*spreads: tuple[str, list[str]], call_id: str = "toolu_s") -> dict[str, Any]:
-    return tool_use(
-        call_id, "submit_album_plan", {"spreads": [{"layout": lay, "photo_ids": ids} for lay, ids in spreads]}
-    )
+def submit(*pages: list[str], call_id: str = "toolu_s") -> dict[str, Any]:
+    return tool_use(call_id, "submit_album_plan", {"pages": [{"photo_ids": ids} for ids in pages]})
 
 
 def photos_result(call_id: str = "toolu_1", ids: tuple[str, ...] = ("photo_1", "photo_2", "photo_3")) -> dict:

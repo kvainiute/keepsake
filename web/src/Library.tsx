@@ -125,7 +125,7 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
       const pool = createWorkerPool(size)
       try {
         const store = async (p: Parameters<typeof addPhoto>[1], file: File) => {
-          const saved = await addPhoto(db, p)
+          const saved = await addPhoto(db, p, file.webkitRelativePath || file.name)
           const handle = originalHandle(file)
           if (handle) await saveOriginal(db, saved.id, handle)
           return saved

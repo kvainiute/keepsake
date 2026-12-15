@@ -47,10 +47,14 @@ export interface ToolResult {
   is_error?: boolean
 }
 
-export type Layout = 'full' | 'pair' | 'trio' | 'grid'
-
 export interface AlbumPlan {
-  spreads: { layout: Layout; photo_ids: string[] }[]
+  pages: { photo_ids: string[] }[]
+}
+
+// The user's physical album as counts only: its pages and how many prints fit on one.
+export interface AlbumSpec {
+  pages: number
+  photos_per_page: number
 }
 
 export interface StepResponse {
@@ -64,6 +68,7 @@ export interface StepResponse {
 export interface StartRunRequest {
   instruction: string
   library_summary: LibrarySummary
+  album: AlbumSpec
 }
 
 // The server treats any capital letter outside an id as a name that slipped through.

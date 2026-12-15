@@ -4,33 +4,57 @@ import { AgentError, type Resume, runAgent, type StartRunRequest, type ToolCall 
 import { composeInstruction, type NamedPart, prepareInstruction } from './agent/instruction.ts'
 import { browserTools, librarySummary } from './agent/tools.ts'
 import {
+  addPage,
   addPhoto,
   dropNearDuplicates,
   fromPlan,
-  movePhotoToSpread,
-  sortByDay,
-  moveSpread,
+  movePage,
+  movePhotoToPage,
+  type Page,
+  removePage,
   removePhoto,
-  removeSpread,
   replacePhoto,
-  type Spread,
+  sortByDay,
   swapPhotos,
   toPlan,
   usedPhotoIds,
 } from './album/album.ts'
 import type { ExportProgress } from './album/export.ts'
-import { PAGE, spreadRects } from './album/pdf.ts'
+import {
+  capacity,
+  customPage,
+  DEFAULT_PAGE,
+  DEFAULT_PRINT,
+  handover,
+  MAX_PAGE_CM,
+  MIN_PAGE_CM,
+  openings,
+  PAGE_SIZES,
+  pageLayout,
+  pageSize,
+  photoInPrint,
+  photoList,
+  PRINT_SIZES,
+  printBox,
+  printSize,
+  sheetOf,
+  sizeLabel,
+  toCsv,
+} from './album/prints.ts'
 import { listPhotoPeople } from './appearance/storage.ts'
 import { loadSameShot } from './day/duplicates.ts'
 import { dayIndex, loadDay } from './day/storage.ts'
 import { startCheckout } from './checkout.ts'
 import Drawer from './Drawer.tsx'
+import Dropdown from './Dropdown.tsx'
 import PersonPicker from './PersonPicker.tsx'
 import { listPeople, type PersonRecord } from './faces/storage.ts'
 import { listOriginals } from './library/originals.ts'
 import type { PhotoRecord } from './library/storage.ts'
 import { createClipWorker, embedLibrary } from './search/clip.ts'
 import { useThumbUrls } from './thumbs.ts'
+import { offerUndo } from './undoControl.ts'
+import UndoToast from './UndoToast.tsx'
 
 type Props = { db: IDBDatabase; photos: PhotoRecord[]; revision: number; wordSearch: boolean }
 
@@ -40,12 +64,37 @@ type Phase =
   | { kind: 'running'; step: number; calls: ToolCall[]; errors: string[] }
   | { kind: 'error'; status: number; resume: Resume | null }
 
-type Exported = { url: string; fromOriginals: number; lowResolution: number; total: number }
 
 // Photo ids only, kept in this browser so a paid plan survives a reload.
 const SAVED_PLAN = 'keepsake.albumPlan'
+const PRINT_SETUP = 'keepsake.albumPrints'
 
-function loadSaved(known: Set<string>): Spread[] | null {
+const MAX_ALBUM_PAGES = 200
+
+// The physical album, and print sizes the user picked per photo.
+type AlbumSetup = { page: string; width: number; height: number; pages: number; bothSides: boolean; size: string; sizes: Record<string, string> }
+
+const DEFAULT_SETUP: AlbumSetup = { page: DEFAULT_PAGE, width: 30, height: 30, pages: 20, bothSides: true, size: DEFAULT_PRINT, sizes: {} }
+
+function loadSetup(): AlbumSetup {
+  try {
+    const raw = localStorage.getItem(PRINT_SETUP)
+    return { ...DEFAULT_SETUP, ...(raw ? (JSON.parse(raw) as Partial<AlbumSetup>) : {}) }
+  } catch {
+    return DEFAULT_SETUP
+  }
+}
+
+function download(name: string, blob: Blob) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 10_000)
+}
+
+function loadSaved(known: Set<string>): Page[] | null {
   try {
     const raw = localStorage.getItem(SAVED_PLAN)
     return raw ? fromPlan(JSON.parse(raw), known) : null
@@ -62,12 +111,12 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
   const [people, setPeople] = useState<PersonRecord[]>([])
   const [presence, setPresence] = useState<Map<string, string[]>>(new Map())
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
-  const [album, setAlbum] = useState<Spread[] | null>(() => loadSaved(known))
+  const [album, setAlbum] = useState<Page[] | null>(() => loadSaved(known))
   const [choosing, setChoosing] = useState<{ key: number; photoId: string | null } | null>(null)
   const [exporting, setExporting] = useState<ExportProgress | null>(null)
-  const [exported, setExported] = useState<Exported | null>(null)
+  const [setup, setSetup] = useState<AlbumSetup>(loadSetup)
   const [exportError, setExportError] = useState('')
-  const [originals, setOriginals] = useState(0)
+  const [handleNames, setHandleNames] = useState<Map<string, string>>(new Map())
   const [namedParts, setNamedParts] = useState<NamedPart[]>([])
   const [partOf, setPartOf] = useState<Map<string, string>>(new Map())
   const [dragged, setDragged] = useState<string | null>(null)
@@ -75,6 +124,13 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
   const thumb = useThumbUrls(db)
   const ratios = useMemo(() => new Map(photos.map((p) => [p.id, p.thumbWidth / p.thumbHeight || 1.5])), [photos])
   const ratioOf = (id: string) => ratios.get(id) ?? 1.5
+  const fileNames = useMemo(() => new Map(photos.flatMap((p) => (p.fileName ? [[p.id, p.fileName] as const] : []))), [photos])
+  const fileNameOf = (id: string) => fileNames.get(id) ?? handleNames.get(id)
+  const page = setup.page === 'custom' ? customPage(setup.width, setup.height) : pageSize(setup.page)
+  const sizeOf = (id: string) => printSize(setup.sizes[id] ?? setup.size)
+  const perPage = capacity(page, printSize(setup.size))
+  const pageCount = Math.min(MAX_ALBUM_PAGES, Math.max(1, Math.round(setup.pages) || 1))
+  const setSizes = (ids: string[], size: string) => setSetup((s) => ({ ...s, sizes: { ...s.sizes, ...Object.fromEntries(ids.map((id) => [id, size])) } }))
 
   useEffect(() => {
     void loadDay(db).then((day) => {
@@ -96,21 +152,27 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
   useEffect(() => {
     if (album) localStorage.setItem(SAVED_PLAN, JSON.stringify(toPlan(album)))
     else localStorage.removeItem(SAVED_PLAN)
-    if (album) void listOriginals(db, album.flatMap((s) => s.photoIds)).then((m) => setOriginals(m.size))
+    if (album) void listOriginals(db, album.flatMap((s) => s.photoIds)).then((m) => setHandleNames(new Map([...m].map(([id, h]) => [id, h.file.name]))))
   }, [db, album])
 
-  useEffect(() => () => {
-    if (exported) URL.revokeObjectURL(exported.url)
-  }, [exported])
+  useEffect(() => {
+    localStorage.setItem(PRINT_SETUP, JSON.stringify(setup))
+  }, [setup])
 
   const endDrag = () => {
     setDragged(null)
     setDropOn(null)
   }
 
-  const edit = (change: (a: Spread[]) => Spread[] | null) => {
+  const edit = (change: (a: Page[]) => Page[] | null) => {
     setAlbum((a) => a && change(a))
-    setExported(null)
+  }
+
+  const editWithUndo = (message: string, change: (a: Page[]) => Page[] | null) => {
+    if (!album) return
+    const before = album
+    setAlbum(change(album))
+    offerUndo(message, () => setAlbum(before))
   }
 
   const named = useMemo(() => people.filter((p) => p.name.trim()).map((p) => ({ id: p.id, name: p.name })), [people])
@@ -132,7 +194,11 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
         start = resume
       } else {
         if (clip) await embedLibrary(db, clip.embedImage)
-        start = { instruction, library_summary: await librarySummary(db, clip?.embedTexts ?? null) }
+        start = {
+          instruction,
+          library_summary: await librarySummary(db, clip?.embedTexts ?? null),
+          album: { pages: pageCount, photos_per_page: perPage },
+        }
       }
       let step = 0
       const final = await runAgent(start, browserTools(db, clip?.embedTexts ?? null), (s) =>
@@ -144,7 +210,6 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
       }
       const { rank } = await dayIndex(db)
       setAlbum(dropNearDuplicates(sortByDay(fromPlan(final.album_plan, known), rank), await loadSameShot(db, rank)))
-      setExported(null)
       setPhase({ kind: 'idle' })
     } catch (err) {
       setPhase({ kind: 'error', status: err instanceof AgentError ? err.status : -1, resume: err instanceof AgentError ? err.resume : null })
@@ -158,10 +223,8 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
     setExportError('')
     setExporting({ done: 0, total: usedPhotoIds(album).size })
     try {
-      const { exportAlbum } = await import('./album/export.ts')
-      const result = await exportAlbum(db, album, ratioOf, setExporting)
-      const total = usedPhotoIds(album).size
-      setExported({ url: URL.createObjectURL(result.pdf), fromOriginals: result.fromOriginals, lowResolution: result.lowResolution.length, total })
+      const { exportReference } = await import('./album/export.ts')
+      download('album-layout.pdf', await exportReference(db, album, page, sizeOf, ratioOf, setExporting))
     } catch {
       setExportError('The PDF could not be made in this browser.')
     } finally {
@@ -169,12 +232,22 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
     }
   }
 
+  const rows = () => (album ? photoList(album, fileNameOf, sizeOf, ratioOf, setup.bothSides) : [])
+
   const describe = (call: ToolCall) => {
     if (call.name === 'get_photo_quality') return 'Checking which shots are sharp and which are near-duplicates'
     const ids = Array.isArray(call.input.person_ids) ? (call.input.person_ids as string[]) : []
     const scene = typeof call.input.scene === 'string' && call.input.scene ? ` “${call.input.scene}”` : ''
     const who = ids.length ? ` with ${ids.map(nameOf).join(', ')}` : ''
     return `Looking for${scene} photos${who}`
+  }
+
+  const layouts = (album ?? []).map((s) => pageLayout(page, s.photoIds.map((id) => printBox(sizeOf(id), ratioOf(id)))))
+  const firstNumber: number[] = []
+  let next = 1
+  for (const s of album ?? []) {
+    firstNumber.push(next)
+    next += s.photoIds.length
   }
 
   return (
@@ -185,6 +258,62 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
           <span className="hint">Uses 1 AI credit</span>
         </div>
         <div className="album-request-body">
+          <fieldset className="album-setup" disabled={running} aria-label="Album details">
+            <div className="setup-field">
+              <span className="setup-label">Page size</span>
+              <span className="setup-control">
+                <Dropdown
+                  label="Page size"
+                  value={setup.page}
+                  options={[...PAGE_SIZES.map((p) => ({ id: p.id, name: p.label })), { id: 'custom', name: 'Custom size' }]}
+                  onPick={(id) => setSetup((s) => ({ ...s, page: id }))}
+                />
+                {setup.page === 'custom' && (
+                  <span className="album-custom">
+                    <CmInput label="Page width in cm" value={setup.width} onChange={(width) => setSetup((s) => ({ ...s, width }))} />
+                    <span aria-hidden="true">×</span>
+                    <CmInput label="Page height in cm" value={setup.height} onChange={(height) => setSetup((s) => ({ ...s, height }))} />
+                    <span className="hint">cm</span>
+                  </span>
+                )}
+              </span>
+            </div>
+            <div className="setup-field">
+              <span className="setup-label">Pages</span>
+              <NumberStepper label="Pages" value={pageCount} min={1} max={MAX_ALBUM_PAGES} step={setup.bothSides ? 2 : 1} onChange={(pages) => setSetup((s) => ({ ...s, pages }))} />
+            </div>
+            <div className="setup-field">
+              <span className="setup-label">Printed on</span>
+              <Segmented
+                label="Printed on"
+                value={setup.bothSides ? 'both' : 'one'}
+                options={[
+                  { id: 'one', name: 'One side' },
+                  { id: 'both', name: 'Both sides' },
+                ]}
+                onChange={(id) => setSetup((s) => ({ ...s, bothSides: id === 'both' }))}
+              />
+            </div>
+            <div className="setup-field">
+              <span className="setup-label">Print size</span>
+              <Dropdown
+                label="Print size"
+                value={setup.size}
+                options={PRINT_SIZES.map((p) => ({ id: p.id, name: sizeLabel(p) }))}
+                onPick={(id) => setSetup((s) => ({ ...s, size: id }))}
+              />
+            </div>
+            {perPage ? (
+              <p className="setup-summary">
+                <strong>{perPage}</strong> {perPage === 1 ? 'print' : 'prints'} per page · room for about <strong>{perPage * pageCount}</strong> photos
+                {setup.bothSides && ` · ${Math.ceil(pageCount / 2)} sheets`}
+              </p>
+            ) : (
+              <p className="setup-summary error">
+                A {sizeLabel(printSize(setup.size))} print doesn’t fit on a {page.label} page. Pick a smaller print or a bigger page.
+              </p>
+            )}
+          </fieldset>
           <div className="album-people">
             <span className="hint">Who is it about?</span>
             {picked.map((id) => (
@@ -238,7 +367,7 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
             </label>
           )}
           <div className="album-request-actions">
-            <button type="button" disabled={running || !instruction || blocked} onClick={() => void plan()}>
+            <button type="button" disabled={running || !instruction || blocked || !perPage} onClick={() => void plan()}>
               {running ? 'Planning…' : album ? 'Plan a new album' : 'Plan album'}
             </button>
           </div>
@@ -251,114 +380,209 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
           <div className="library-bar">
             <h2>Your album</h2>
             <span className="hint">
-              {album.length} {album.length === 1 ? 'spread' : 'spreads'} · {usedPhotoIds(album).size} photos. Drag a photo onto another to swap them, or
-              onto a spread with room to move it there.
+              {album.length} of {pageCount} pages · {usedPhotoIds(album).size} photos · {page.label}
             </span>
-            <button type="button" onClick={() => void exportPdf()} disabled={exporting !== null}>
-              {exporting ? `Making PDF… ${exporting.done}/${exporting.total}` : 'Export PDF'}
-            </button>
-            <button type="button" className="link" onClick={() => edit(() => null)}>
-              Discard
-            </button>
           </div>
-          <ExportNote total={usedPhotoIds(album).size} originals={originals} exported={exported} error={exportError} />
-          <ol className="spreads">
-            {album.map((s, i) => (
-              <li key={s.key} className="spread-item">
-                <div
-                  className={dropOn === `spread-${s.key}` ? 'spread drop-target' : 'spread'}
-                  onDragOver={(e) => {
-                    if (!dragged || s.photoIds.length >= 4 || s.photoIds.includes(dragged)) return
-                    e.preventDefault()
-                    setDropOn(`spread-${s.key}`)
-                  }}
-                  onDragLeave={() => setDropOn((d) => (d === `spread-${s.key}` ? null : d))}
-                  onDrop={(e) => {
-                    e.preventDefault()
-                    if (dragged) edit((a) => movePhotoToSpread(a, dragged, s.key))
-                    endDrag()
-                  }}
-                >
-                  {spreadRects(s.photoIds.map(ratioOf)).map((r, k) => {
-                    const id = s.photoIds[k]
-                    return (
-                      <figure
-                        key={id}
-                        draggable
-                        className={[dragged === id && 'dragging', dropOn === id && 'drop-target'].filter(Boolean).join(' ') || undefined}
-                        style={{
-                          left: `${(r.x / PAGE.width) * 100}%`,
-                          top: `${((PAGE.height - r.y - r.height) / PAGE.height) * 100}%`,
-                          width: `${(r.width / PAGE.width) * 100}%`,
-                          height: `${(r.height / PAGE.height) * 100}%`,
-                        }}
-                        onDragStart={(e) => {
-                          e.dataTransfer.effectAllowed = 'move'
-                          e.dataTransfer.setData('text/plain', id)
-                          setDragged(id)
-                        }}
-                        onDragEnd={endDrag}
+          <div className="album-actions">
+            <button type="button" className="small" onClick={() => download('album-print-order.md', new Blob([handover(rows())], { type: 'text/markdown' }))}>
+              Hand over to AI
+            </button>
+            <Dropdown
+              variant="button"
+              label="Export"
+              trigger={exporting ? `Making PDF… ${exporting.done}/${exporting.total}` : 'Export'}
+              width={250}
+              options={[
+                { id: 'pdf', name: 'Reference PDF', detail: 'layout' },
+                { id: 'csv', name: 'Photo list', detail: 'CSV' },
+              ]}
+              onPick={(id) => {
+                if (id === 'pdf' && !exporting) void exportPdf()
+                if (id === 'csv') download('album-photo-list.csv', new Blob([toCsv(rows())], { type: 'text/csv' }))
+              }}
+            />
+            <span className="album-actions-end">
+              {album.length < pageCount && (
+                <button type="button" className="small ghost" onClick={() => edit(addPage)}>
+                  <Icon name="plus" /> Add page
+                </button>
+              )}
+              <button type="button" className="small ghost" onClick={() => editWithUndo('Album discarded', () => null)}>
+                Discard
+              </button>
+            </span>
+          </div>
+          <AlbumNote unnamed={rows().filter((r) => !r.fileName).length} error={exportError} />
+          <p className="hint album-note">
+            Drag a photo onto another to swap them, or onto another page to move it. The photo list and hand-over file include your original file and
+            folder names.
+          </p>
+          <ol className={setup.bothSides ? 'spreads facing' : 'spreads'}>
+            {openings(album.length, setup.bothSides).map((group) => (
+              <li key={album[group[0]].key} className={group.length === 1 && group[0] === 0 && setup.bothSides ? 'opening first' : 'opening'}>
+                {group.map((i) => {
+                  const s = album[i]
+                  const where = sheetOf(i, setup.bothSides)
+                  const who = [...new Set(s.photoIds.flatMap((id) => presence.get(id) ?? []))].map(nameOf).join(', ')
+                  return (
+                    <div key={s.key} className="spread-item">
+                      <div
+                        className={dropOn === `spread-${s.key}` ? 'spread drop-target' : 'spread'}
+                        style={{ aspectRatio: `${page.width} / ${page.height}` }}
                         onDragOver={(e) => {
-                          if (!dragged || dragged === id) return
+                          if (!dragged || s.photoIds.includes(dragged)) return
                           e.preventDefault()
-                          e.stopPropagation()
-                          setDropOn(id)
+                          setDropOn(`spread-${s.key}`)
                         }}
-                        onDragLeave={() => setDropOn((d) => (d === id ? null : d))}
+                        onDragLeave={() => setDropOn((d) => (d === `spread-${s.key}` ? null : d))}
                         onDrop={(e) => {
                           e.preventDefault()
-                          e.stopPropagation()
-                          if (dragged) edit((a) => swapPhotos(a, dragged, id))
+                          if (dragged) edit((a) => movePhotoToPage(a, dragged, s.key))
                           endDrag()
                         }}
                       >
-                        {thumb(id) && (
-                          <img src={thumb(id)} draggable={false} alt={`${id}${presence.get(id)?.length ? `, ${presence.get(id)?.map(nameOf).join(', ')}` : ''}`} />
-                        )}
-                        <div className="spread-photo-actions">
-                          <button type="button" className="small" onClick={() => setChoosing({ key: s.key, photoId: id })}>
-                            Swap
+                        {s.photoIds.length === 0 && (
+                          <button type="button" className="spread-empty" onClick={() => setChoosing({ key: s.key, photoId: null })}>
+                            <Icon name="plus" />
+                            Add a photo, or drag one here
                           </button>
-                          <button type="button" className="small ghost" onClick={() => edit((a) => removePhoto(a, s.key, id))}>
-                            Remove
+                        )}
+                        {layouts[i].boxes.map((r, k) => {
+                          const id = s.photoIds[k]
+                          const inner = photoInPrint({ x: 0, y: 0, width: r.width, height: r.height }, ratioOf(id))
+                          const number = firstNumber[i] + k
+                          return (
+                            <figure
+                              key={id}
+                              draggable
+                              className={[dragged === id && 'dragging', dropOn === id && 'drop-target'].filter(Boolean).join(' ') || undefined}
+                              style={{
+                                left: `${(r.x / page.width) * 100}%`,
+                                top: `${(r.y / page.height) * 100}%`,
+                                width: `${(r.width / page.width) * 100}%`,
+                                height: `${(r.height / page.height) * 100}%`,
+                              }}
+                              onDragStart={(e) => {
+                                e.dataTransfer.effectAllowed = 'move'
+                                e.dataTransfer.setData('text/plain', id)
+                                setDragged(id)
+                              }}
+                              onDragEnd={endDrag}
+                              onDragOver={(e) => {
+                                if (!dragged || dragged === id) return
+                                e.preventDefault()
+                                e.stopPropagation()
+                                setDropOn(id)
+                              }}
+                              onDragLeave={() => setDropOn((d) => (d === id ? null : d))}
+                              onDrop={(e) => {
+                                e.preventDefault()
+                                e.stopPropagation()
+                                if (dragged) edit((a) => swapPhotos(a, dragged, id))
+                                endDrag()
+                              }}
+                            >
+                              <span className="print-number">{number}</span>
+                              {thumb(id) && (
+                                <img
+                                  src={thumb(id)}
+                                  draggable={false}
+                                  style={{
+                                    left: `${(inner.x / r.width) * 100}%`,
+                                    top: `${(inner.y / r.height) * 100}%`,
+                                    width: `${(inner.width / r.width) * 100}%`,
+                                    height: `${(inner.height / r.height) * 100}%`,
+                                  }}
+                                  alt={`${id}${presence.get(id)?.length ? `, ${presence.get(id)?.map(nameOf).join(', ')}` : ''}`}
+                                />
+                              )}
+                              <div className="print-tools">
+                                <Dropdown
+                                  variant="chip"
+                                  label={`Print size for photo ${number}`}
+                                  value={sizeOf(id).id}
+                                  width={170}
+                                  options={PRINT_SIZES.map((p) => ({ id: p.id, name: sizeLabel(p) }))}
+                                  onPick={(size) => setSizes([id], size)}
+                                />
+                              </div>
+                              <div className="spread-photo-actions">
+                                <button type="button" className="icon-button" aria-label={`Swap photo ${number}`} title="Swap" onClick={() => setChoosing({ key: s.key, photoId: id })}>
+                                  <Icon name="swap" />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="icon-button"
+                                  aria-label={`Remove photo ${number}`}
+                                  title="Remove"
+                                  onClick={() => editWithUndo(`Photo ${number} removed`, (a) => removePhoto(a, s.key, id))}
+                                >
+                                  <Icon name="close" />
+                                </button>
+                              </div>
+                            </figure>
+                          )
+                        })}
+                      </div>
+                      <div className="spread-meta">
+                        <span className="spread-title">
+                          Page {i + 1}
+                          {setup.bothSides && <span className="hint"> · sheet {where.sheet} {where.side}</span>}
+                          {who && <span className="hint spread-who"> · {who}</span>}
+                        </span>
+                        <div className="spread-tools">
+                          <Dropdown
+                            variant="chip"
+                            label={`Print size for every photo on page ${i + 1}`}
+                            trigger="Sizes"
+                            width={190}
+                            options={PRINT_SIZES.map((p) => ({ id: p.id, name: `All ${sizeLabel(p)}` }))}
+                            onPick={(size) => setSizes(s.photoIds, size)}
+                          />
+                          <button type="button" className="icon-button" aria-label={`Add a photo to page ${i + 1}`} title="Add photo" onClick={() => setChoosing({ key: s.key, photoId: null })}>
+                            <Icon name="plus" />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-button"
+                            aria-label={`Move page ${i + 1} earlier`}
+                            title="Move earlier"
+                            disabled={i === 0}
+                            onClick={() => edit((a) => movePage(a, s.key, -1))}
+                          >
+                            <Icon name="up" />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-button"
+                            aria-label={`Move page ${i + 1} later`}
+                            title="Move later"
+                            disabled={i === album.length - 1}
+                            onClick={() => edit((a) => movePage(a, s.key, 1))}
+                          >
+                            <Icon name="down" />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-button"
+                            aria-label={`Remove page ${i + 1}`}
+                            title="Remove page"
+                            onClick={() => editWithUndo(`Page ${i + 1} removed`, (a) => removePage(a, s.key))}
+                          >
+                            <Icon name="trash" />
                           </button>
                         </div>
-                      </figure>
-                    )
-                  })}
-                </div>
-                <div className="spread-meta">
-                  <span className="hint">
-                    {i + 1}. {[...new Set(s.photoIds.flatMap((id) => presence.get(id) ?? []))].map(nameOf).join(', ') || 'No one named'}
-                  </span>
-                  <div className="spread-tools">
-                    {s.photoIds.length < 4 && (
-                      <button type="button" className="link" onClick={() => setChoosing({ key: s.key, photoId: null })}>
-                        Add photo
-                      </button>
-                    )}
-                    <button type="button" className="link" aria-label={`Move spread ${i + 1} up`} disabled={i === 0} onClick={() => edit((a) => moveSpread(a, s.key, -1))}>
-                      ↑
-                    </button>
-                    <button
-                      type="button"
-                      className="link"
-                      aria-label={`Move spread ${i + 1} down`}
-                      disabled={i === album.length - 1}
-                      onClick={() => edit((a) => moveSpread(a, s.key, 1))}
-                    >
-                      ↓
-                    </button>
-                    <button type="button" className="link" onClick={() => edit((a) => removeSpread(a, s.key))}>
-                      Remove spread
-                    </button>
-                  </div>
-                </div>
+                      </div>
+                      {!layouts[i].fits && <p className="error album-overflow">These prints don’t fit on the page. Pick smaller sizes or move a photo.</p>}
+                    </div>
+                  )
+                })}
               </li>
             ))}
           </ol>
         </section>
       )}
+      <UndoToast onUndone={() => {}} />
 
       {choosing && album && (
         <Drawer title={choosing.photoId ? 'Swap photo' : 'Add a photo'} detail="Photos not in the album yet" onClose={() => setChoosing(null)}>
@@ -392,7 +616,7 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
 // Photos from the same part of the day come first; in each group, those sharing someone with it lead.
 function offerGroups(
   photos: PhotoRecord[],
-  album: Spread[],
+  album: Page[],
   choosing: { key: number; photoId: string | null },
   presence: Map<string, string[]>,
   partOf: Map<string, string>,
@@ -481,33 +705,95 @@ function RunStatus({ phase, describe, onResume }: StatusProps) {
   }
 }
 
-type NoteProps = { total: number; originals: number; exported: Exported | null; error: string }
-
-function ExportNote({ total, originals, exported, error }: NoteProps) {
+function AlbumNote({ unnamed, error }: { unnamed: number; error: string }) {
   if (error) return <p className="error album-note">{error}</p>
-  if (exported) {
-    const fallback = exported.total - exported.fromOriginals
-    return (
-      <div className="album-note">
-        <a className="button" href={exported.url} download="album.pdf">
-          Download PDF
-        </a>
-        <span className="hint">
-          {fallback === 0
-            ? 'Every photo came from your original files, at up to 300 dpi.'
-            : `${exported.fromOriginals} of ${exported.total} photos came from your original files. ${fallback} used this browser’s smaller copy.`}
-          {exported.lowResolution > 0 && ` ${exported.lowResolution} ${exported.lowResolution === 1 ? 'photo is' : 'photos are'} below 150 dpi and will print soft.`}
-        </span>
-      </div>
-    )
+  if (!unnamed) return null
+  return (
+    <p className="hint album-note album-warning">
+      {unnamed} {unnamed === 1 ? 'photo has' : 'photos have'} no original file name yet. Add the same photos again on the Photos step to record them
+      (nothing is duplicated).
+    </p>
+  )
+}
+
+const ICONS = {
+  plus: 'M6 2v8M2 6h8',
+  up: 'M2.5 7.5 6 4l3.5 3.5',
+  down: 'M2.5 4.5 6 8l3.5-3.5',
+  close: 'M3 3l6 6M9 3l-6 6',
+  swap: 'M2 4h7.5M7.5 2 9.5 4 7.5 6M10 8H2.5M4.5 6 2.5 8 4.5 10',
+  trash: 'M2.5 3.5h7M5 3.5V2.5h2v1M3.5 3.5l.5 6.5h4l.5-6.5',
+}
+
+function Icon({ name }: { name: keyof typeof ICONS }) {
+  return (
+    <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+      <path d={ICONS[name]} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+function CmInput({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const commit = () => {
+    const v = Number((draft ?? '').replace(',', '.'))
+    if (draft !== null && draft.trim() && Number.isFinite(v)) onChange(Math.min(MAX_PAGE_CM, Math.max(MIN_PAGE_CM, Math.round(v * 2) / 2)))
+    setDraft(null)
   }
   return (
-    <p className="hint album-note">
-      {originals === total
-        ? 'The PDF is made in this browser from your original files. You may be asked to allow access to the folder again.'
-        : originals === 0
-          ? 'This browser only kept 512 px copies of these photos, which print soft. For print quality, add the folder with “Add a folder” in Chrome or Edge, then export.'
-          : `${originals} of ${total} photos can be read from your original files; the rest use 512 px copies, which print soft.`}
-    </p>
+    <input
+      className="field-input cm-input"
+      inputMode="decimal"
+      aria-label={label}
+      value={draft ?? String(value)}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === 'Enter' && commit()}
+    />
+  )
+}
+
+type StepperProps = { label: string; value: number; min: number; max: number; step: number; onChange: (v: number) => void }
+
+function NumberStepper({ label, value, min, max, step, onChange }: StepperProps) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const clamp = (v: number) => Math.min(max, Math.max(min, Math.round(v)))
+  const commit = () => {
+    const v = Number(draft)
+    if (draft !== null && draft.trim() && Number.isFinite(v)) onChange(clamp(v))
+    setDraft(null)
+  }
+  return (
+    <span className="number-stepper">
+      <button type="button" aria-label={`Fewer ${label.toLowerCase()}`} disabled={value <= min} onClick={() => onChange(clamp(value - step))}>
+        −
+      </button>
+      <input
+        className="field-input"
+        inputMode="numeric"
+        aria-label={label}
+        value={draft ?? String(value)}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => e.key === 'Enter' && commit()}
+      />
+      <button type="button" aria-label={`More ${label.toLowerCase()}`} disabled={value >= max} onClick={() => onChange(clamp(value + step))}>
+        +
+      </button>
+    </span>
+  )
+}
+
+type SegmentedProps = { label: string; value: string; options: { id: string; name: string }[]; onChange: (id: string) => void }
+
+function Segmented({ label, value, options, onChange }: SegmentedProps) {
+  return (
+    <span className="toggle-group" role="radiogroup" aria-label={label}>
+      {options.map((o) => (
+        <button key={o.id} type="button" role="radio" aria-checked={o.id === value} className={o.id === value ? 'is-on' : undefined} onClick={() => onChange(o.id)}>
+          {o.name}
+        </button>
+      ))}
+    </span>
   )
 }

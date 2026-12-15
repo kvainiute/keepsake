@@ -86,6 +86,19 @@ describe('library storage', () => {
     db.close()
   })
 
+  it('keeps the original file name and fills it in when an older photo is added again', async () => {
+    const db = await openLibrary(dbName)
+    await addPhoto(db, photo('a', '2024-06-01T10:00:00'), 'Wedding/IMG_0001.JPG')
+    await addPhoto(db, photo('b', '2024-06-01T11:00:00'))
+    await addPhoto(db, photo('b', '2024-06-01T11:00:00'), 'IMG_0002.JPG')
+    await addPhoto(db, photo('a', '2024-06-01T10:00:00'), 'Copy/IMG_0001.JPG')
+    expect((await listPhotos(db)).map((p) => [p.id, p.fileName])).toEqual([
+      ['photo_1', 'Wedding/IMG_0001.JPG'],
+      ['photo_2', 'IMG_0002.JPG'],
+    ])
+    db.close()
+  })
+
   it('keeps ids unique when adds run concurrently', async () => {
     const db = await openLibrary(dbName)
     const results = await Promise.all(

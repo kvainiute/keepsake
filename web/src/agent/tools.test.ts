@@ -110,6 +110,21 @@ describe('get_photo_quality', () => {
   })
 })
 
+describe('original file names', () => {
+  it('never reach anything sent to the assistant', async () => {
+    const db = await library(2)
+    const named = { contentHash: 'hash-0', takenAt: '2024-06-01T10:00:00', timeSource: 'camera' as const, width: 4000, height: 3000 }
+    await addPhoto(db, { ...named, thumb: new Uint8Array([0xff, 0xd8, 0, 0xff, 0xd9]).buffer, thumbWidth: 512, thumbHeight: 384 }, 'Jonas_wedding/CANARY_0001.JPG')
+    const run = browserTools(db, null)
+    const sent = [
+      await librarySummary(db, null),
+      await run(call('search_photos', { scene: '', person_ids: [], limit: 10 })),
+      await runPhotoQualityTool(db, { photo_ids: ['photo_1', 'photo_2'] }, async () => 0.5),
+    ]
+    expect(JSON.stringify(sent)).not.toMatch(/canary|jonas|\.jpg/i)
+  })
+})
+
 describe('search_photos without the search model', () => {
   it('filters by people and returns only ids', async () => {
     const db = await library(3)
@@ -195,10 +210,10 @@ describe('runAgent', () => {
   afterEach(() => vi.unstubAllGlobals())
 
   it('answers tool calls, continues past a rejected plan and reports each step', async () => {
-    const plan = { spreads: [{ layout: 'full' as const, photo_ids: ['photo_1'] }] }
+    const plan = { pages: [{ photo_ids: ['photo_1'] }] }
     const { sent } = respond(
       step({ tool_calls: [{ id: 't1', name: 'search_photos', input: {} }, { id: 't2', name: 'get_photo_quality', input: {} }] }),
-      step({ validation_errors: ['spreads.0: wrong count'] }),
+      step({ validation_errors: ['pages.0: wrong count'] }),
       step({ status: 'done', album_plan: plan }),
     )
     const seen: StepResponse[] = []
@@ -206,9 +221,9 @@ describe('runAgent', () => {
       if (c.name === 'get_photo_quality') throw new Error('decode failed')
       return { total: 1, photos: [{ id: 'photo_1' as const, order: 0, person_ids: [], scenes: [] }] }
     }
-    const final = await runAgent({ instruction: 'an album for P1', library_summary: { photos: 1, people: {}, scenes: {}, parts: [] } }, runTool, (s) => seen.push(s))
+    const final = await runAgent({ instruction: 'an album for P1', library_summary: { photos: 1, people: {}, scenes: {}, parts: [] }, album: { pages: 10, photos_per_page: 2 } }, runTool, (s) => seen.push(s))
     expect(final.album_plan).toEqual(plan)
-    expect(seen.map((s) => s.validation_errors)).toEqual([[], ['spreads.0: wrong count'], []])
+    expect(seen.map((s) => s.validation_errors)).toEqual([[], ['pages.0: wrong count'], []])
     expect(sent[1]).toEqual({
       tool_results: [
         { tool_call_id: 't1', content: { total: 1, photos: [{ id: 'photo_1', order: 0, person_ids: [], scenes: [] }] } },
@@ -221,7 +236,7 @@ describe('runAgent', () => {
   it('marks error results and can resume a step that failed upstream', async () => {
     respond(step({ tool_calls: [{ id: 't1', name: 'get_photo_quality', input: {} }] }), 502)
     const runTool = async () => ({ error: 'not_found' as const })
-    const err = await runAgent({ instruction: 'x', library_summary: { photos: 0, people: {}, scenes: {}, parts: [] } }, runTool).catch((e) => e)
+    const err = await runAgent({ instruction: 'x', library_summary: { photos: 0, people: {}, scenes: {}, parts: [] }, album: { pages: 10, photos_per_page: 2 } }, runTool).catch((e) => e)
     expect(err).toBeInstanceOf(AgentError)
     expect(err.status).toBe(502)
     expect(err.resume).toEqual({
@@ -229,7 +244,7 @@ describe('runAgent', () => {
       toolResults: [{ tool_call_id: 't1', content: { error: 'not_found' }, is_error: true }],
     })
 
-    const { sent, fetchMock } = respond(step({ status: 'done', album_plan: { spreads: [] } }))
+    const { sent, fetchMock } = respond(step({ status: 'done', album_plan: { pages: [] } }))
     await runAgent(err.resume, runTool)
     expect(fetchMock.mock.calls[0][0]).toBe('/api/agent/runs/run_1/steps')
     expect(sent[0]).toEqual({ tool_results: err.resume.toolResults })
@@ -237,7 +252,7 @@ describe('runAgent', () => {
 
   it('throws the status when the run cannot start', async () => {
     respond(402)
-    const err = await runAgent({ instruction: 'x', library_summary: { photos: 0, people: {}, scenes: {}, parts: [] } }, async () => ({ photos: [] })).catch((e) => e)
+    const err = await runAgent({ instruction: 'x', library_summary: { photos: 0, people: {}, scenes: {}, parts: [] }, album: { pages: 10, photos_per_page: 2 } }, async () => ({ photos: [] })).catch((e) => e)
     expect(err).toMatchObject({ status: 402, resume: null })
   })
 })

@@ -1,36 +1,33 @@
-import type { AlbumPlan, Layout } from '../agent/client.ts'
+import type { AlbumPlan } from '../agent/client.ts'
 
-export type Spread = { key: number; layout: Layout; photoIds: string[] }
-
-const LAYOUTS: Layout[] = ['full', 'pair', 'trio', 'grid']
-export const SLOTS: Record<Layout, number> = { full: 1, pair: 2, trio: 3, grid: 4 }
+export type Page = { key: number; photoIds: string[] }
 
 let nextKey = 1
 
-export const layoutFor = (count: number): Layout => LAYOUTS[Math.min(Math.max(count, 1), 4) - 1]
+const page = (photoIds: string[]): Page => ({ key: nextKey++, photoIds })
 
-function spread(photoIds: string[]): Spread {
-  return { key: nextKey++, layout: layoutFor(photoIds.length), photoIds }
-}
+type SavedPlan = AlbumPlan | { spreads: { photo_ids: string[] }[] }
 
-// Photos removed from this browser since the plan was made are dropped, and layouts follow the count.
-export function fromPlan(plan: AlbumPlan, known: Set<string>): Spread[] {
+// Photos removed from this browser since the plan was made are dropped. Plans saved before pages
+// existed listed spreads instead; each becomes a page.
+export function fromPlan(plan: SavedPlan, known: Set<string>): Page[] {
   const used = new Set<string>()
-  return plan.spreads
-    .map((s) =>
-      s.photo_ids.filter((id) => {
+  const pages = 'pages' in plan ? plan.pages : plan.spreads
+  return pages
+    .map((p) =>
+      p.photo_ids.filter((id) => {
         if (!known.has(id) || used.has(id)) return false
         used.add(id)
         return true
       }),
     )
     .filter((ids) => ids.length > 0)
-    .map((ids) => spread(ids.slice(0, 4)))
+    .map(page)
 }
 
-// Puts the album's photos in day order and refills the same sequence of spreads. A photo outside the
+// Puts the album's photos in day order and refills the same sequence of pages. A photo outside the
 // day's parts stays right after the photo the plan put before it.
-export function sortByDay(album: Spread[], rank: Map<string, number>): Spread[] {
+export function sortByDay(album: Page[], rank: Map<string, number>): Page[] {
   const planned = album.flatMap((s) => s.photoIds)
   let last = -1
   const keyed = planned.map((id, i) => {
@@ -47,56 +44,56 @@ export function sortByDay(album: Spread[], rank: Map<string, number>): Spread[] 
   })
 }
 
-export const usedPhotoIds = (album: Spread[]): Set<string> => new Set(album.flatMap((s) => s.photoIds))
+export const usedPhotoIds = (album: Page[]): Set<string> => new Set(album.flatMap((s) => s.photoIds))
 
-export function removePhoto(album: Spread[], key: number, photoId: string): Spread[] {
-  return album.flatMap((s) => {
-    if (s.key !== key) return [s]
-    const photoIds = s.photoIds.filter((id) => id !== photoId)
-    return photoIds.length === 0 ? [] : [{ ...s, photoIds, layout: layoutFor(photoIds.length) }]
-  })
+// Drops pages an edit emptied; a page the user added empty stays until they fill or remove it.
+const dropEmptied = (before: Page[], after: Page[]) => after.filter((s, i) => s.photoIds.length > 0 || before[i].photoIds.length === 0)
+
+export function removePhoto(album: Page[], key: number, photoId: string): Page[] {
+  return dropEmptied(album, album.map((s) => (s.key === key ? { ...s, photoIds: s.photoIds.filter((id) => id !== photoId) } : s)))
 }
 
-export function replacePhoto(album: Spread[], key: number, photoId: string, withId: string): Spread[] {
+export function replacePhoto(album: Page[], key: number, photoId: string, withId: string): Page[] {
   if (usedPhotoIds(album).has(withId)) return album
   return album.map((s) => (s.key === key ? { ...s, photoIds: s.photoIds.map((id) => (id === photoId ? withId : id)) } : s))
 }
 
-export function addPhoto(album: Spread[], key: number, photoId: string): Spread[] {
+export function addPhoto(album: Page[], key: number, photoId: string): Page[] {
   if (usedPhotoIds(album).has(photoId)) return album
-  return album.map((s) =>
-    s.key === key && s.photoIds.length < 4 ? { ...s, photoIds: [...s.photoIds, photoId], layout: layoutFor(s.photoIds.length + 1) } : s,
-  )
+  return album.map((s) => (s.key === key ? { ...s, photoIds: [...s.photoIds, photoId] } : s))
 }
 
-export function swapPhotos(album: Spread[], a: string, b: string): Spread[] {
+export function swapPhotos(album: Page[], a: string, b: string): Page[] {
   if (a === b) return album
   return album.map((s) => ({ ...s, photoIds: s.photoIds.map((id) => (id === a ? b : id === b ? a : id)) }))
 }
 
-export function movePhotoToSpread(album: Spread[], photoId: string, key: number): Spread[] {
+export function movePhotoToPage(album: Page[], photoId: string, key: number): Page[] {
   const target = album.find((s) => s.key === key)
-  if (!target || target.photoIds.includes(photoId) || target.photoIds.length >= 4) return album
-  return album.flatMap((s) => {
-    const photoIds = s.key === key ? [...s.photoIds, photoId] : s.photoIds.filter((id) => id !== photoId)
-    return photoIds.length === 0 ? [] : [{ ...s, photoIds, layout: layoutFor(photoIds.length) }]
-  })
+  if (!target || target.photoIds.includes(photoId)) return album
+  return dropEmptied(
+    album,
+    album.map((s) => ({ ...s, photoIds: s.key === key ? [...s.photoIds, photoId] : s.photoIds.filter((id) => id !== photoId) })),
+  )
 }
 
 // Keeps the first of each set of near-identical photos.
-export function dropNearDuplicates(album: Spread[], same: (a: string, b: string) => boolean): Spread[] {
+export function dropNearDuplicates(album: Page[], same: (a: string, b: string) => boolean): Page[] {
   const kept: string[] = []
-  return album.flatMap((s) => {
-    const photoIds = s.photoIds.filter((id) => {
-      if (kept.some((k) => same(k, id))) return false
-      kept.push(id)
-      return true
-    })
-    return photoIds.length === 0 ? [] : [{ ...s, photoIds, layout: layoutFor(photoIds.length) }]
-  })
+  return dropEmptied(
+    album,
+    album.map((s) => ({
+      ...s,
+      photoIds: s.photoIds.filter((id) => {
+        if (kept.some((k) => same(k, id))) return false
+        kept.push(id)
+        return true
+      }),
+    })),
+  )
 }
 
-export function moveSpread(album: Spread[], key: number, by: -1 | 1): Spread[] {
+export function movePage(album: Page[], key: number, by: -1 | 1): Page[] {
   const from = album.findIndex((s) => s.key === key)
   const to = from + by
   if (from < 0 || to < 0 || to >= album.length) return album
@@ -105,8 +102,10 @@ export function moveSpread(album: Spread[], key: number, by: -1 | 1): Spread[] {
   return next
 }
 
-export const removeSpread = (album: Spread[], key: number): Spread[] => album.filter((s) => s.key !== key)
+export const removePage = (album: Page[], key: number): Page[] => album.filter((s) => s.key !== key)
 
-export function toPlan(album: Spread[]): AlbumPlan {
-  return { spreads: album.map((s) => ({ layout: s.layout, photo_ids: [...s.photoIds] })) }
+export const addPage = (album: Page[]): Page[] => [...album, page([])]
+
+export function toPlan(album: Page[]): AlbumPlan {
+  return { pages: album.map((s) => ({ photo_ids: [...s.photoIds] })) }
 }

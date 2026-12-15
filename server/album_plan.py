@@ -1,24 +1,32 @@
-from typing import Any, Literal
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from server.pseudonymous import PHOTO_ID
 
-LAYOUT_SLOTS: dict[str, int] = {"full": 1, "pair": 2, "trio": 3, "grid": 4}
-MAX_SPREADS = 40
+MAX_PAGES = 200
+MAX_PER_PAGE = 40
 
 
-class Spread(BaseModel):
+class AlbumSpec(BaseModel):
+    """What the user's physical album holds: page count and how many prints fit a page."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    pages: Annotated[int, Field(ge=1, le=MAX_PAGES)]
+    photos_per_page: Annotated[int, Field(ge=1, le=MAX_PER_PAGE)]
+
+
+class Page(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    layout: Literal["full", "pair", "trio", "grid"]
     photo_ids: list[str]
 
 
 class AlbumPlan(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    spreads: list[Spread]
+    pages: list[Page]
 
 
 def _schema_error(error: Any) -> str:
@@ -48,7 +56,7 @@ def known_photo_ids(payloads: list[Any]) -> set[str]:
     return found
 
 
-def check_plan(raw: Any, known_ids: set[str]) -> tuple[AlbumPlan | None, list[str]]:
+def check_plan(raw: Any, known_ids: set[str], album: AlbumSpec) -> tuple[AlbumPlan | None, list[str]]:
     """Returns the parsed plan and every problem found. Errors are written for the model to act on."""
     try:
         plan = AlbumPlan.model_validate(raw)
@@ -56,24 +64,25 @@ def check_plan(raw: Any, known_ids: set[str]) -> tuple[AlbumPlan | None, list[st
         return None, [_schema_error(e) for e in exc.errors(include_input=False)]
 
     errors: list[str] = []
-    if not plan.spreads:
-        errors.append("spreads: the album needs at least one spread")
-    if len(plan.spreads) > MAX_SPREADS:
-        errors.append(f"spreads: at most {MAX_SPREADS} spreads, got {len(plan.spreads)}")
+    if not plan.pages:
+        errors.append("pages: the album needs at least one page")
+    if len(plan.pages) > album.pages:
+        errors.append(f"pages: the album has {album.pages} pages, got {len(plan.pages)}")
 
     seen: dict[str, int] = {}
-    for i, spread in enumerate(plan.spreads):
-        slots = LAYOUT_SLOTS[spread.layout]
-        if len(spread.photo_ids) != slots:
-            got = len(spread.photo_ids)
-            errors.append(f"spreads.{i}: layout '{spread.layout}' has {slots} slot(s), got {got} photos")
-        for j, photo_id in enumerate(spread.photo_ids):
+    for i, page in enumerate(plan.pages):
+        if not page.photo_ids:
+            errors.append(f"pages.{i}: a page needs at least one photo")
+        if len(page.photo_ids) > album.photos_per_page:
+            got = len(page.photo_ids)
+            errors.append(f"pages.{i}: at most {album.photos_per_page} photos fit a page, got {got}")
+        for j, photo_id in enumerate(page.photo_ids):
             if not PHOTO_ID.match(photo_id):
-                errors.append(f"spreads.{i}.photo_ids.{j}: not a photo id (expected photo_<number>)")
+                errors.append(f"pages.{i}.photo_ids.{j}: not a photo id (expected photo_<number>)")
             elif photo_id not in known_ids:
-                errors.append(f"spreads.{i}: {photo_id} was not returned by any tool in this run")
+                errors.append(f"pages.{i}: {photo_id} was not returned by any tool in this run")
             elif photo_id in seen:
-                errors.append(f"spreads.{i}: {photo_id} is already used in spread {seen[photo_id]}")
+                errors.append(f"pages.{i}: {photo_id} is already used on page {seen[photo_id]}")
             else:
                 seen[photo_id] = i
     return plan, errors
