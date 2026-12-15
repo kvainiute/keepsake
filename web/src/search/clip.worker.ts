@@ -1,5 +1,6 @@
 import { Tokenizer } from '@huggingface/tokenizers'
 import * as ort from 'onnxruntime-web'
+import { createDownloadTracker } from '../modelDownload.ts'
 import { normalize } from './rank.ts'
 import { CLIP_SIZE, centerCrop, padBatch, toClipInput } from './preprocess.ts'
 import type { ClipRequest, ClipResponse } from './protocol.ts'
@@ -16,8 +17,9 @@ let vision: Promise<ort.InferenceSession> | null = null
 let text: Promise<Text> | null = null
 
 // WebGPU runs these 8-bit models without error but returns nearly the same vector for every input.
-const createSession = (file: string) =>
-  ort.InferenceSession.create(`${MODELS}${file}`, { executionProviders: ['wasm'], logSeverityLevel: 3 })
+const fetchModel = createDownloadTracker((m) => self.postMessage(m))
+const createSession = async (file: string) =>
+  ort.InferenceSession.create(await fetchModel(`${MODELS}${file}`), { executionProviders: ['wasm'], logSeverityLevel: 3 })
 
 async function loadText(): Promise<Text> {
   const [session, json, config] = await Promise.all([

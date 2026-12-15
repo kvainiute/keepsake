@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { listPeople, type PersonRecord } from './faces/storage.ts'
 import PersonPicker from './PersonPicker.tsx'
+import ProgressSteps from './ProgressSteps.tsx'
+import { type Bytes, SEARCH_STEPS, searchPosition } from './progressSteps.ts'
 import { type Clip, createClipWorker, type EmbedProgress, embedLibrary } from './search/clip.ts'
 import { parseQuery } from './search/rank.ts'
 import { type SearchHit, searchPhotos } from './search/search.ts'
@@ -14,7 +16,7 @@ type Props = {
 
 type Status =
   | { kind: 'idle' }
-  | { kind: 'indexing'; progress: EmbedProgress }
+  | { kind: 'indexing'; progress: EmbedProgress; download: Bytes }
   | { kind: 'searching' }
   | { kind: 'done'; count: number }
   | { kind: 'error' }
@@ -28,6 +30,8 @@ export default function PhotoSearch({ db, photoCount, revision, onResults }: Pro
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
   const clip = useRef<Clip | null>(null)
   const indexing = useRef<Promise<void> | null>(null)
+  const downloaded = useRef<Bytes>({ loaded: 0, total: 0 })
+  const embedded = useRef<EmbedProgress>({ total: 0, done: 0, failed: 0 })
 
   useEffect(() => {
     void listPeople(db).then(setPeople)
@@ -48,10 +52,20 @@ export default function PhotoSearch({ db, photoCount, revision, onResults }: Pro
   }, [photoCount])
 
   const ensureIndexed = useCallback((): Promise<void> => {
-    clip.current ??= createClipWorker()
+    const show = () => {
+      const progress = embedded.current
+      if (progress.total > 0 && progress.done < progress.total) {
+        setStatus({ kind: 'indexing', progress, download: downloaded.current })
+      }
+    }
+    clip.current ??= createClipWorker((m) => {
+      downloaded.current = m
+      show()
+    })
     const worker = clip.current
-    indexing.current ??= embedLibrary(db, worker.embedImage, (progress) => {
-      if (progress.total > 0 && progress.done < progress.total) setStatus({ kind: 'indexing', progress })
+    indexing.current ??= embedLibrary(db, worker.embedImage, (p) => {
+      embedded.current = p
+      show()
     })
       .then(() => undefined)
       .catch((err) => {
@@ -129,11 +143,11 @@ function SearchStatus({ status, text }: { status: Status; text: string }) {
     case 'indexing':
       return (
         <div className="photo-search-status">
-          <progress className="scan-bar" value={status.progress.done} max={status.progress.total} />
-          <p className="hint">
-            Preparing search: {status.progress.done} of {status.progress.total} photos. The search model downloads once,
-            then everything runs in this browser.
-          </p>
+          <ProgressSteps
+            steps={SEARCH_STEPS}
+            position={searchPosition(status.download, status.progress)}
+            note="The search model downloads once, then everything runs in this browser."
+          />
         </div>
       )
     case 'searching':

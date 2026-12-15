@@ -1,4 +1,5 @@
 import { getThumb } from '../library/storage.ts'
+import { type DownloadMessage, isDownloadMessage } from '../modelDownload.ts'
 import type { ClipRequest, ClipResponse } from './protocol.ts'
 import { mean, type SceneVectors } from './rank.ts'
 import { SCENE_LABELS, scenePrompts } from './scenes.ts'
@@ -10,11 +11,12 @@ export type Clip = { embedImage: EmbedImage; embedTexts: EmbedTexts; dispose: ()
 
 type Payload = { kind: 'image'; image: Blob } | { kind: 'text'; texts: string[] }
 
-export function createClipWorker(): Clip {
+export function createClipWorker(onDownload?: (m: DownloadMessage) => void): Clip {
   const worker = new Worker(new URL('./clip.worker.ts', import.meta.url), { type: 'module' })
   const pending = new Map<number, (r: ClipResponse) => void>()
   let next = 1
-  worker.onmessage = (event: MessageEvent<ClipResponse>) => {
+  worker.onmessage = (event: MessageEvent<ClipResponse | DownloadMessage>) => {
+    if (isDownloadMessage(event.data)) return onDownload?.(event.data)
     pending.get(event.data.requestId)?.(event.data)
     pending.delete(event.data.requestId)
   }

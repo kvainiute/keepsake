@@ -1,5 +1,6 @@
 import { refreshSuggestions, saveBodies, saveSignature } from '../appearance/storage.ts'
 import { getLargeImage, getThumb } from '../library/storage.ts'
+import { type DownloadMessage, isDownloadMessage } from '../modelDownload.ts'
 import type { FaceWorkerRequest, FaceWorkerResponse } from './protocol.ts'
 import { groupUnassignedFaces, pendingScans, type ScanMode, saveScan } from './storage.ts'
 
@@ -71,10 +72,11 @@ export async function scanLibrary(
   return progress
 }
 
-export function createFaceWorker(): { detect: Detect; dispose: () => void } {
+export function createFaceWorker(onDownload?: (m: DownloadMessage) => void): { detect: Detect; dispose: () => void } {
   const worker = new Worker(new URL('./face.worker.ts', import.meta.url), { type: 'module' })
   const pending = new Map<string, (r: FaceWorkerResponse) => void>()
-  worker.onmessage = (event: MessageEvent<FaceWorkerResponse>) => {
+  worker.onmessage = (event: MessageEvent<FaceWorkerResponse | DownloadMessage>) => {
+    if (isDownloadMessage(event.data)) return onDownload?.(event.data)
     pending.get(event.data.photoId)?.(event.data)
     pending.delete(event.data.photoId)
   }
