@@ -54,10 +54,11 @@ export function photoInPrint(print: Box, ratio: number): Box {
   return { x: print.x + (print.width - width) / 2, y: print.y + (print.height - height) / 2, width, height }
 }
 
-// Prints at true size, in order, left to right in rows, centred on the page. Origin at the top left.
-export function pageLayout(page: PageSize, prints: { width: number; height: number }[]): { boxes: Box[]; fits: boolean } {
+type Size = { width: number; height: number }
+
+function rowLayout(page: PageSize, prints: Size[]): { boxes: Box[]; fits: boolean } {
   const inner = { width: page.width - 2 * MARGIN, height: page.height - 2 * MARGIN }
-  const rows: { width: number; height: number }[][] = []
+  const rows: Size[][] = []
   for (const p of prints) {
     const row = rows.at(-1)
     const used = row ? row.reduce((sum, q) => sum + q.width, 0) + GAP * row.length : 0
@@ -80,6 +81,42 @@ export function pageLayout(page: PageSize, prints: { width: number; height: numb
   })
   return { boxes, fits: total <= inner.height + 1e-9 && widest <= inner.width + 1e-9 }
 }
+
+// Prints at true size in rows, centred on the page, origin at the top left. Keeps the given
+// order when it fits, otherwise tries landscape and portrait prints in rows of their own.
+export function pageLayout(page: PageSize, prints: Size[]): { boxes: Box[]; fits: boolean } {
+  const inOrder = rowLayout(page, prints)
+  if (inOrder.fits) return inOrder
+  const index = prints.map((_, i) => i)
+  for (const portraitFirst of [false, true]) {
+    const order = [...index].sort((a, b) => Number(prints[a].width < prints[a].height) - Number(prints[b].width < prints[b].height))
+    if (portraitFirst) order.reverse()
+    const grouped = rowLayout(page, order.map((i) => prints[i]))
+    if (!grouped.fits) continue
+    const boxes: Box[] = []
+    order.forEach((i, k) => (boxes[i] = grouped.boxes[k]))
+    return { boxes, fits: true }
+  }
+  return inOrder
+}
+
+export type Placed = { x: number; y: number; z: number }
+export type Placement = Record<string, Placed>
+
+// Prints the user placed by hand keep their place, inside the page; the rest are laid out automatically.
+export function placePrints(page: PageSize, prints: (Size & { id: string })[], placement: Placement): { boxes: Box[]; z: number[]; fits: boolean } {
+  const auto = prints.filter((p) => !placement[p.id])
+  const laid = pageLayout(page, auto)
+  let k = 0
+  const boxes = prints.map((p) => {
+    const at = placement[p.id]
+    if (!at) return laid.boxes[k++]
+    return { x: clamp(at.x, 0, page.width - p.width), y: clamp(at.y, 0, page.height - p.height), width: p.width, height: p.height }
+  })
+  return { boxes, z: prints.map((p) => placement[p.id]?.z ?? 0), fits: laid.fits }
+}
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), Math.max(lo, hi))
 
 // How many prints of a size fit a page whichever way the photos are turned.
 export function capacity(page: PageSize, size: PrintSize, max = 40): number {

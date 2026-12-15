@@ -9,6 +9,7 @@ import {
   pageSize,
   photoInPrint,
   photoList,
+  placePrints,
   printBox,
   printFileName,
   printSize,
@@ -38,6 +39,33 @@ describe('print layout', () => {
     for (const b of boxes) expect(b.x >= 1.5 && b.y >= 1.5 && b.x + b.width <= 28.5 && b.y + b.height <= 28.5).toBe(true)
     const big = printSize('20x30')
     expect(pageLayout(page, [printBox(big, 1.5), printBox(big, 1.5)]).fits).toBe(false)
+  })
+})
+
+describe('automatic layout', () => {
+  it('puts landscape and portrait prints in rows of their own when the given order does not fit', () => {
+    const tight = customPage(30, 26)
+    const nine = printSize('9x13')
+    const prints = [printBox(nine, 1.5), printBox(nine, 0.67), printBox(nine, 0.67), printBox(nine, 1.5)]
+    const layout = pageLayout(tight, prints)
+    expect(layout.fits).toBe(true)
+    layout.boxes.forEach((b, i) => expect(b).toMatchObject(prints[i]))
+    for (const b of layout.boxes) {
+      expect(b.x + b.width).toBeLessThanOrEqual(tight.width)
+      expect(b.y + b.height).toBeLessThanOrEqual(tight.height)
+    }
+  })
+
+  it('keeps prints placed by hand inside the page and lays out the rest', () => {
+    const prints = [
+      { id: 'photo_1', ...printBox(ten, 1.5) },
+      { id: 'photo_2', ...printBox(ten, 0.67) },
+    ]
+    const placed = placePrints(page, prints, { photo_1: { x: 25, y: -3, z: 4 } })
+    expect(placed.boxes[0]).toEqual({ x: 15, y: 0, width: 15, height: 10 })
+    expect(placed.boxes[1]).toEqual(pageLayout(page, [prints[1]]).boxes[0])
+    expect(placed.z).toEqual([4, 0])
+    expect(placed.fits).toBe(true)
   })
 })
 

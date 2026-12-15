@@ -109,3 +109,21 @@ export const addPage = (album: Page[]): Page[] => [...album, page([])]
 export function toPlan(album: Page[]): AlbumPlan {
   return { pages: album.map((s) => ({ photo_ids: [...s.photoIds] })) }
 }
+
+// Prints that don't fit a page move, in order, to a new page right after it.
+export function splitOverflow(album: Page[], fits: (photoIds: string[]) => boolean): Page[] {
+  const out: Page[] = []
+  for (const s of album) {
+    let rest = s.photoIds
+    let current = s
+    while (rest.length) {
+      let n = rest.length
+      while (n > 1 && !fits(rest.slice(0, n))) n--
+      out.push(n === rest.length && current === s ? s : { ...current, photoIds: rest.slice(0, n) })
+      rest = rest.slice(n)
+      current = page([])
+    }
+    if (!s.photoIds.length) out.push(s)
+  }
+  return out
+}

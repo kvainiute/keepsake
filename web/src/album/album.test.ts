@@ -10,6 +10,7 @@ import {
   removePhoto,
   replacePhoto,
   sortByDay,
+  splitOverflow,
   swapPhotos,
   toPlan,
 } from './album.ts'
@@ -100,5 +101,15 @@ describe('sortByDay', () => {
       ['photo_2', 'photo_3', 'photo_5'],
     ])
     expect(sorted.map((s) => s.key)).toEqual(album.map((s) => s.key))
+  })
+})
+
+describe('splitOverflow', () => {
+  it('moves prints that do not fit to a new page right after, keeping order', () => {
+    const album = fromPlan({ pages: [{ photo_ids: ['photo_1', 'photo_2', 'photo_3', 'photo_4', 'photo_5'] }, { photo_ids: ['photo_6'] }] }, known)
+    const split = splitOverflow(album, (ids) => ids.length <= 2)
+    expect(ids(split)).toEqual([['photo_1', 'photo_2'], ['photo_3', 'photo_4'], ['photo_5'], ['photo_6']])
+    expect(split[0].key).toBe(album[0].key)
+    expect(splitOverflow(album, () => true)).toEqual(album)
   })
 })

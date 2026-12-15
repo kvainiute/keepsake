@@ -15,7 +15,7 @@ import {
   removePhoto,
   replacePhoto,
   sortByDay,
-  swapPhotos,
+  splitOverflow,
   toPlan,
   usedPhotoIds,
 } from './album/album.ts'
@@ -30,7 +30,9 @@ import {
   MIN_PAGE_CM,
   openings,
   PAGE_SIZES,
-  pageLayout,
+  placePrints,
+  type Placement,
+  type Box,
   pageSize,
   photoInPrint,
   photoList,
@@ -72,9 +74,20 @@ const PRINT_SETUP = 'keepsake.albumPrints'
 const MAX_ALBUM_PAGES = 200
 
 // The physical album, and print sizes the user picked per photo.
-type AlbumSetup = { page: string; width: number; height: number; pages: number; bothSides: boolean; size: string; sizes: Record<string, string> }
+type AlbumSetup = {
+  page: string
+  width: number
+  height: number
+  pages: number
+  bothSides: boolean
+  size: string
+  sizes: Record<string, string>
+  placed: Placement
+}
 
-const DEFAULT_SETUP: AlbumSetup = { page: DEFAULT_PAGE, width: 30, height: 30, pages: 20, bothSides: true, size: DEFAULT_PRINT, sizes: {} }
+type Drag = { id: string; fromKey: number; startX: number; startY: number; grabX: number; grabY: number; box: Box; scale: number; dx: number; dy: number; moved: boolean; overKey: number | null }
+
+const DEFAULT_SETUP: AlbumSetup = { page: DEFAULT_PAGE, width: 30, height: 30, pages: 20, bothSides: true, size: DEFAULT_PRINT, sizes: {}, placed: {} }
 
 function loadSetup(): AlbumSetup {
   try {
@@ -119,8 +132,7 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
   const [handleNames, setHandleNames] = useState<Map<string, string>>(new Map())
   const [namedParts, setNamedParts] = useState<NamedPart[]>([])
   const [partOf, setPartOf] = useState<Map<string, string>>(new Map())
-  const [dragged, setDragged] = useState<string | null>(null)
-  const [dropOn, setDropOn] = useState<string | null>(null)
+  const [drag, setDrag] = useState<Drag | null>(null)
   const thumb = useThumbUrls(db)
   const ratios = useMemo(() => new Map(photos.map((p) => [p.id, p.thumbWidth / p.thumbHeight || 1.5])), [photos])
   const ratioOf = (id: string) => ratios.get(id) ?? 1.5
@@ -158,11 +170,6 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
   useEffect(() => {
     localStorage.setItem(PRINT_SETUP, JSON.stringify(setup))
   }, [setup])
-
-  const endDrag = () => {
-    setDragged(null)
-    setDropOn(null)
-  }
 
   const edit = (change: (a: Page[]) => Page[] | null) => {
     setAlbum((a) => a && change(a))
@@ -209,7 +216,9 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
         return
       }
       const { rank } = await dayIndex(db)
-      setAlbum(dropNearDuplicates(sortByDay(fromPlan(final.album_plan, known), rank), await loadSameShot(db, rank)))
+      const planned = dropNearDuplicates(sortByDay(fromPlan(final.album_plan, known), rank), await loadSameShot(db, rank))
+      setAlbum(splitOverflow(planned, (ids) => placePrints(page, printsOf(ids), {}).fits))
+      setSetup((st) => ({ ...st, placed: {} }))
       setPhase({ kind: 'idle' })
     } catch (err) {
       setPhase({ kind: 'error', status: err instanceof AgentError ? err.status : -1, resume: err instanceof AgentError ? err.resume : null })
@@ -224,7 +233,7 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
     setExporting({ done: 0, total: usedPhotoIds(album).size })
     try {
       const { exportReference } = await import('./album/export.ts')
-      download('album-layout.pdf', await exportReference(db, album, page, sizeOf, ratioOf, setExporting))
+      download('album-layout.pdf', await exportReference(db, album, page, sizeOf, ratioOf, setup.placed, setExporting))
     } catch {
       setExportError('The PDF could not be made in this browser.')
     } finally {
@@ -242,7 +251,68 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
     return `Looking for${scene} photos${who}`
   }
 
-  const layouts = (album ?? []).map((s) => pageLayout(page, s.photoIds.map((id) => printBox(sizeOf(id), ratioOf(id)))))
+  const printsOf = (ids: string[]) => ids.map((id) => ({ id, ...printBox(sizeOf(id), ratioOf(id)) }))
+  const layouts = (album ?? []).map((s) => placePrints(page, printsOf(s.photoIds), setup.placed))
+  const handPlaced = (ids: string[]) => ids.some((id) => setup.placed[id])
+
+  // The first print moved by hand fixes every print on its page where it is.
+  const placeOnPage = (i: number, id: string, x: number, y: number) => {
+    if (!album) return
+    const s = album[i]
+    const box = layouts[i].boxes[s.photoIds.indexOf(id)]
+    setSetup((st) => {
+      const placed = { ...st.placed }
+      const top = Math.max(0, ...s.photoIds.map((q) => placed[q]?.z ?? 0))
+      s.photoIds.forEach((q, k) => {
+        if (!placed[q]) placed[q] = { x: layouts[i].boxes[k].x, y: layouts[i].boxes[k].y, z: 0 }
+      })
+      const width = box?.width ?? 0
+      const height = box?.height ?? 0
+      placed[id] = { x: Math.min(Math.max(0, x), page.width - width), y: Math.min(Math.max(0, y), page.height - height), z: top + 1 }
+      return { ...st, placed }
+    })
+  }
+
+  const unplace = (ids: string[]) =>
+    setSetup((st) => ({ ...st, placed: Object.fromEntries(Object.entries(st.placed).filter(([id]) => !ids.includes(id))) }))
+
+  const fitsPage = (ids: string[]) => placePrints(page, printsOf(ids), setup.placed).fits
+
+  const pageUnder = (x: number, y: number, dragging: Element) => {
+    const hit = document.elementsFromPoint(x, y).find((el) => !dragging.contains(el) && el.closest('[data-page-key]'))
+    const key = hit?.closest<HTMLElement>('[data-page-key]')?.dataset.pageKey
+    return key ? Number(key) : null
+  }
+
+  const finishDrag = (d: Drag, x: number, y: number) => {
+    if (!album || !d.moved) return
+    const target = d.overKey ?? d.fromKey
+    if (target === d.fromKey) {
+      const i = album.findIndex((p) => p.key === d.fromKey)
+      placeOnPage(i, d.id, d.box.x + d.dx / d.scale, d.box.y + d.dy / d.scale)
+      return
+    }
+    const to = album.find((p) => p.key === target)
+    const el = document.querySelector<HTMLElement>(`[data-page-key="${target}"]`)
+    edit((a) => movePhotoToPage(a, d.id, target))
+    if (to && el && handPlaced(to.photoIds)) {
+      const r = el.getBoundingClientRect()
+      const scale = r.width / page.width
+      setSetup((st) => ({
+        ...st,
+        placed: {
+          ...st.placed,
+          [d.id]: {
+            x: (x - r.left) / scale - d.grabX,
+            y: (y - r.top) / scale - d.grabY,
+            z: Math.max(0, ...to.photoIds.map((q) => st.placed[q]?.z ?? 0)) + 1,
+          },
+        },
+      }))
+    } else {
+      unplace([d.id])
+    }
+  }
   const firstNumber: number[] = []
   let next = 1
   for (const s of album ?? []) {
@@ -423,7 +493,7 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
           )}
           <AlbumNote unnamed={rows().filter((r) => !r.fileName).length} error={exportError} />
           <p className="hint album-note">
-            Drag a photo onto another to swap them, or onto another page to move it. The photo list and hand-over file include your original file and
+            Drag a print anywhere on its page, over others too, or onto another page. The photo list and hand-over file include your original file and
             folder names.
           </p>
           <ol className={setup.bothSides ? 'spreads facing' : 'spreads'}>
@@ -436,19 +506,11 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
                   return (
                     <div key={s.key} className="spread-item">
                       <div
-                        className={dropOn === `spread-${s.key}` ? 'spread drop-target' : 'spread'}
+                        data-page-key={s.key}
+                        className={['spread', drag?.moved && drag.overKey === s.key && drag.fromKey !== s.key && 'drop-target', drag?.moved && drag.fromKey === s.key && 'has-drag']
+                          .filter(Boolean)
+                          .join(' ')}
                         style={{ aspectRatio: `${page.width} / ${page.height}` }}
-                        onDragOver={(e) => {
-                          if (!dragged || s.photoIds.includes(dragged)) return
-                          e.preventDefault()
-                          setDropOn(`spread-${s.key}`)
-                        }}
-                        onDragLeave={() => setDropOn((d) => (d === `spread-${s.key}` ? null : d))}
-                        onDrop={(e) => {
-                          e.preventDefault()
-                          if (dragged) edit((a) => movePhotoToPage(a, dragged, s.key))
-                          endDrag()
-                        }}
                       >
                         {s.photoIds.length === 0 && (
                           <button type="button" className="spread-empty" onClick={() => setChoosing({ key: s.key, photoId: null })}>
@@ -463,32 +525,58 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
                           return (
                             <figure
                               key={id}
-                              draggable
-                              className={[dragged === id && 'dragging', dropOn === id && 'drop-target'].filter(Boolean).join(' ') || undefined}
+                              tabIndex={0}
+                              aria-label={`Print ${number}. Drag to move it, or use the arrow keys.`}
+                              className={drag?.id === id && drag.moved ? 'dragging' : undefined}
                               style={{
                                 left: `${(r.x / page.width) * 100}%`,
                                 top: `${(r.y / page.height) * 100}%`,
                                 width: `${(r.width / page.width) * 100}%`,
                                 height: `${(r.height / page.height) * 100}%`,
+                                zIndex: drag?.id === id && drag.moved ? 20 : layouts[i].z[k] + 1,
+                                transform: drag?.id === id ? `translate(${drag.dx}px, ${drag.dy}px)` : undefined,
                               }}
-                              onDragStart={(e) => {
-                                e.dataTransfer.effectAllowed = 'move'
-                                e.dataTransfer.setData('text/plain', id)
-                                setDragged(id)
+                              onPointerDown={(e) => {
+                                if (e.button !== 0 || (e.target as Element).closest('button, .picker')) return
+                                const spread = e.currentTarget.parentElement?.getBoundingClientRect()
+                                const own = e.currentTarget.getBoundingClientRect()
+                                if (!spread) return
+                                const scale = spread.width / page.width
+                                e.currentTarget.setPointerCapture(e.pointerId)
+                                setDrag({
+                                  id,
+                                  fromKey: s.key,
+                                  startX: e.clientX,
+                                  startY: e.clientY,
+                                  grabX: (e.clientX - own.left) / scale,
+                                  grabY: (e.clientY - own.top) / scale,
+                                  box: r,
+                                  scale,
+                                  dx: 0,
+                                  dy: 0,
+                                  moved: false,
+                                  overKey: s.key,
+                                })
                               }}
-                              onDragEnd={endDrag}
-                              onDragOver={(e) => {
-                                if (!dragged || dragged === id) return
+                              onPointerMove={(e) => {
+                                if (drag?.id !== id) return
+                                const dx = e.clientX - drag.startX
+                                const dy = e.clientY - drag.startY
+                                const el = e.currentTarget
+                                setDrag((d) => d && { ...d, dx, dy, moved: d.moved || Math.hypot(dx, dy) > 4, overKey: pageUnder(e.clientX, e.clientY, el) })
+                              }}
+                              onPointerUp={(e) => {
+                                if (drag?.id !== id) return
+                                finishDrag(drag, e.clientX, e.clientY)
+                                setDrag(null)
+                              }}
+                              onPointerCancel={() => setDrag(null)}
+                              onKeyDown={(e) => {
+                                const step = e.shiftKey ? 2 : 0.5
+                                const move = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key]
+                                if (!move || e.target !== e.currentTarget) return
                                 e.preventDefault()
-                                e.stopPropagation()
-                                setDropOn(id)
-                              }}
-                              onDragLeave={() => setDropOn((d) => (d === id ? null : d))}
-                              onDrop={(e) => {
-                                e.preventDefault()
-                                e.stopPropagation()
-                                if (dragged) edit((a) => swapPhotos(a, dragged, id))
-                                endDrag()
+                                placeOnPage(i, id, r.x + move[0], r.y + move[1])
                               }}
                             >
                               <span className="print-number">{number}</span>
@@ -571,6 +659,11 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
                           >
                             <Icon name="down" />
                           </button>
+                          {handPlaced(s.photoIds) && (
+                            <button type="button" className="icon-button" aria-label={`Reset the layout of page ${i + 1}`} title="Reset layout" onClick={() => unplace(s.photoIds)}>
+                              <Icon name="reset" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="icon-button"
@@ -582,7 +675,14 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
                           </button>
                         </div>
                       </div>
-                      {!layouts[i].fits && <p className="error album-overflow">These prints don’t fit on the page. Pick smaller sizes or move a photo.</p>}
+                      {!layouts[i].fits && (
+                        <p className="error album-overflow">
+                          These prints don’t fit on the page.{' '}
+                          <button type="button" className="link" onClick={() => edit((a) => splitOverflow(a, fitsPage))}>
+                            Move the extra prints to a new page
+                          </button>
+                        </p>
+                      )}
                     </div>
                   )
                 })}
@@ -606,6 +706,9 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
                       aria-label={`Use ${p.id}`}
                       onClick={() => {
                         edit((a) => (choosing.photoId ? replacePhoto(a, choosing.key, choosing.photoId, p.id) : addPhoto(a, choosing.key, p.id)))
+                        const from = choosing.photoId ? setup.placed[choosing.photoId] : undefined
+                        if (from) setSetup((st) => ({ ...st, placed: { ...st.placed, [p.id]: from } }))
+                        else unplace([p.id])
                         setChoosing(null)
                       }}
                     >
@@ -732,6 +835,7 @@ const ICONS = {
   close: 'M3 3l6 6M9 3l-6 6',
   swap: 'M2 4h7.5M7.5 2 9.5 4 7.5 6M10 8H2.5M4.5 6 2.5 8 4.5 10',
   trash: 'M2.5 3.5h7M5 3.5V2.5h2v1M3.5 3.5l.5 6.5h4l.5-6.5',
+  reset: 'M3 3.5A4 4 0 1 1 2 6M3 1v2.5h2.5',
 }
 
 function Icon({ name }: { name: keyof typeof ICONS }) {
