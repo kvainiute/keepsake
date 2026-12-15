@@ -4,6 +4,8 @@ import { FaceImage } from './Crops.tsx'
 import Drawer from './Drawer.tsx'
 import { animateDrawerClosed } from './drawerControl.ts'
 import PersonPicker, { type PickerOption } from './PersonPicker.tsx'
+import PreviewButton from './PreviewButton.tsx'
+import { showPhoto } from './photoPreview.ts'
 import { type FaceUrls, largestFace, useFaceUrls } from './thumbs.ts'
 import { undoable } from './undoControl.ts'
 import {
@@ -440,33 +442,36 @@ function PersonPanel({ person, faces, options, photoById, urls, onRename, onMerg
           {person.hidden ? 'Show again' : 'Hide'}
         </button>
       </form>
-      <p className="hint face-hint">Click faces to select them, Shift-click for a range. Drag them onto a person to move them.</p>
+      <p className="hint face-hint">Click faces to select them, Shift-click for a range. Drag them onto a person to move them. ⤢ shows the whole photo.</p>
       <ul className="face-grid">
-        {faces.map((f) => {
+        {faces.map((f, i) => {
           const isPicked = picked.has(f.id)
           return (
             <li key={f.id}>
-              <button
-                type="button"
-                className={`face-drag${isPicked ? ' is-picked' : ''}`}
-                draggable
-                aria-pressed={isPicked}
-                aria-label={`Select ${f.id}`}
-                onClick={(e) => pick(e, f.id)}
-                onDragStart={(e) => {
-                  const ids = isPicked ? [...picked] : [f.id]
-                  e.dataTransfer.setData(FACE_TYPE, ids.join(','))
-                  e.dataTransfer.effectAllowed = 'move'
-                  faceDragImage(e, ids.length)
-                }}
-              >
-                <FaceCrop face={f} photo={photoById.get(f.photoId)} urls={urls} size={96} />
-                <span className="pick-mark" aria-hidden="true">
-                  <svg viewBox="0 0 12 12" width="11" height="11">
-                    <path d="M2.5 6.5l2.3 2.2 4.7-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                </span>
-              </button>
+              <span className="face-cell">
+                <button
+                  type="button"
+                  className={`face-drag${isPicked ? ' is-picked' : ''}`}
+                  draggable
+                  aria-pressed={isPicked}
+                  aria-label={`Select ${f.id}`}
+                  onClick={(e) => pick(e, f.id)}
+                  onDragStart={(e) => {
+                    const ids = isPicked ? [...picked] : [f.id]
+                    e.dataTransfer.setData(FACE_TYPE, ids.join(','))
+                    e.dataTransfer.effectAllowed = 'move'
+                    faceDragImage(e, ids.length)
+                  }}
+                >
+                  <FaceCrop face={f} photo={photoById.get(f.photoId)} urls={urls} size={96} />
+                  <span className="pick-mark" aria-hidden="true">
+                    <svg viewBox="0 0 12 12" width="11" height="11">
+                      <path d="M2.5 6.5l2.3 2.2 4.7-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </span>
+                </button>
+                <PreviewButton onClick={() => showPhoto(faces.map((x) => ({ photoId: x.photoId, box: x.box })), i)} />
+              </span>
               <PersonPicker
                 compact
                 label="Move to…"

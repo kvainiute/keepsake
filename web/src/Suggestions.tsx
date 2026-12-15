@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { type BodyRecord, confirmPresence, listBodies, listPhotoPeople, rejectPresence } from './appearance/storage.ts'
 import type { PhotoPersonRecord } from './appearance/suggestions.ts'
 import { BoxCrop, FaceImage } from './Crops.tsx'
+import PreviewButton from './PreviewButton.tsx'
 import { useFaceUrls, useLargeUrls } from './thumbs.ts'
+import { previewIsOpen, type PreviewItem, showPhoto } from './photoPreview.ts'
 import { undoable } from './undoControl.ts'
 import type { DuplicatePair } from './faces/duplicates.ts'
 import {
@@ -20,6 +22,7 @@ type Props = { db: IDBDatabase; photos: PhotoRecord[]; revision: number; onChang
 
 const REASON = { outfit: 'Same outfit as in other photos from this event', similar: 'Shot moments apart from a photo they are in' }
 const SAMPLE_FACES = 4
+const ANSWER_KEYS: Record<string, boolean | 'skip'> = { ArrowRight: true, ArrowLeft: false, ArrowDown: 'skip' }
 
 type Item = { kind: 'pair'; key: string; pair: DuplicatePair } | { kind: 'presence'; key: string; record: PhotoPersonRecord }
 
@@ -70,6 +73,16 @@ export default function Suggestions({ db, photos, revision, onChange }: Props) {
   }, [items, skipped])
   const current = queue[0]
 
+  const peek = useMemo((): PreviewItem[] => {
+    const faceItems = (id: string) => (facesOf.get(id) ?? []).slice(0, SAMPLE_FACES).map((f) => ({ photoId: f.photoId, box: f.box }))
+    if (!current) return []
+    if (current.kind === 'pair') return [...faceItems(current.pair.a), ...faceItems(current.pair.b)]
+    const body = current.record.bodyId ? bodies.find((x) => x.id === current.record.bodyId) : undefined
+    return [{ photoId: current.record.photoId, box: body?.box }, ...faceItems(current.record.personId)]
+  }, [current, facesOf, bodies])
+  const peekAt = (photoId: string, box?: { x: number; y: number }) =>
+    showPhoto(peek, Math.max(0, peek.findIndex((p) => p.photoId === photoId && (!box || (p.box?.x === box.x && p.box?.y === box.y)))))
+
   const nameOf = useCallback((id: string) => people.find((p) => p.id === id)?.name || id, [people])
 
   const answer = useCallback(
@@ -109,12 +122,12 @@ export default function Suggestions({ db, photos, revision, onChange }: Props) {
   useEffect(() => {
     if (!current) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.metaKey || e.ctrlKey || e.altKey || previewIsOpen()) return
       if (e.target instanceof HTMLElement && e.target.closest('input, textarea, [role="dialog"], .side-drawer')) return
-      const key = e.key.toLowerCase()
-      if (key === 'y') void answer(true)
-      else if (key === 'n') void answer(false)
-      else if (key === 's') void answer('skip')
+      const pick = ANSWER_KEYS[e.key]
+      if (pick === undefined) return
+      e.preventDefault()
+      void answer(pick)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -131,15 +144,15 @@ export default function Suggestions({ db, photos, revision, onChange }: Props) {
     <div className="answer">
       <button type="button" disabled={busy} onClick={() => void answer(true)}>
         {yes}
-        <kbd>Y</kbd>
+        <kbd>→</kbd>
       </button>
       <button type="button" className="ghost" disabled={busy} onClick={() => void answer(false)}>
         {no}
-        <kbd>N</kbd>
+        <kbd>←</kbd>
       </button>
       {queue.length > 1 && (
         <button type="button" className="link" disabled={busy} onClick={() => void answer('skip')}>
-          Skip <kbd>S</kbd>
+          Skip <kbd>↓</kbd>
         </button>
       )}
     </div>
@@ -161,7 +174,10 @@ export default function Suggestions({ db, photos, revision, onChange }: Props) {
               <figure key={id}>
                 <div className="face-stack">
                   {own.slice(0, SAMPLE_FACES).map((f, i) => (
-                    <FaceImage key={f.id} face={f} photo={photoById.get(f.photoId)} urls={urls} size={i === 0 ? 96 : 44} label={nameOf(id)} />
+                    <span key={f.id} className="face-cell">
+                      <FaceImage face={f} photo={photoById.get(f.photoId)} urls={urls} size={i === 0 ? 96 : 44} label={nameOf(id)} />
+                      {i === 0 && <PreviewButton onClick={() => peekAt(f.photoId, f.box)} />}
+                    </span>
                   ))}
                 </div>
                 <figcaption>
@@ -194,16 +210,22 @@ export default function Suggestions({ db, photos, revision, onChange }: Props) {
         {REASON[record.source as keyof typeof REASON] ?? 'Suggested'} · {record.photoId}
       </p>
       <div className="suggestion">
-        {body ? (
-          <BoxCrop box={body.box} photo={photo} url={urls.thumb(record.photoId)} width={120} height={220} label={`${body.id} in ${record.photoId}`} />
-        ) : (
-          photo && large(record.photoId) && <img className="suggestion-photo" src={large(record.photoId)} alt={record.photoId} />
-        )}
+        <span className="face-cell">
+          {body ? (
+            <BoxCrop box={body.box} photo={photo} url={urls.thumb(record.photoId)} width={120} height={220} label={`${body.id} in ${record.photoId}`} />
+          ) : (
+            photo && large(record.photoId) && <img className="suggestion-photo" src={large(record.photoId)} alt={record.photoId} />
+          )}
+          <PreviewButton onClick={() => showPhoto(peek, 0)} />
+        </span>
         {samples.length > 0 && (
           <figure>
             <div className="face-stack">
               {samples.map((f, i) => (
-                <FaceImage key={f.id} face={f} photo={photoById.get(f.photoId)} urls={urls} size={i === 0 ? 88 : 40} label={who} />
+                <span key={f.id} className="face-cell">
+                  <FaceImage face={f} photo={photoById.get(f.photoId)} urls={urls} size={i === 0 ? 88 : 40} label={who} />
+                  {i === 0 && <PreviewButton onClick={() => peekAt(f.photoId, f.box)} />}
+                </span>
               ))}
             </div>
             <figcaption className="person-name">{who}</figcaption>
