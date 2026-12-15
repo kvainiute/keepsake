@@ -1,0 +1,138 @@
+import { listPhotoPeople } from '../appearance/storage.ts'
+import { listPeople } from '../faces/storage.ts'
+import { listPhotos } from '../library/storage.ts'
+import { type EmbedTexts, sceneVectors } from './clip.ts'
+import { rankByText, type SceneVectors, sceneLabels } from './rank.ts'
+import { SCENE_LABELS, type SceneLabel } from './scenes.ts'
+import { listEmbeddings } from './storage.ts'
+
+export type SearchFilters = { personIds?: string[]; limit?: number }
+export type SearchHit = { id: string; score: number | null; personIds: string[]; scenes: SceneLabel[] }
+
+type Index = {
+  order: string[]
+  vectors: Map<string, Float32Array>
+  present: Map<string, Set<string>>
+  shown: Map<string, string[]>
+  scenes: SceneVectors
+}
+
+const byNumber = (a: string, b: string) => Number(a.slice(1)) - Number(b.slice(1))
+
+// Confirmed presence only. Hidden people (strangers, staff) can be filtered on but are left off results.
+async function loadIndex(db: IDBDatabase, embedTexts: EmbedTexts): Promise<Index> {
+  const [photos, embeddings, presence, people, scenes] = await Promise.all([
+    listPhotos(db),
+    listEmbeddings(db),
+    listPhotoPeople(db),
+    listPeople(db),
+    sceneVectors(embedTexts),
+  ])
+  const hidden = new Set(people.filter((p) => p.hidden).map((p) => p.id))
+  const present = new Map<string, Set<string>>()
+  for (const r of presence) {
+    if (r.status !== 'confirmed') continue
+    const set = present.get(r.photoId) ?? new Set()
+    present.set(r.photoId, set.add(r.personId))
+  }
+  const shown = new Map([...present].map(([id, ps]) => [id, [...ps].filter((p) => !hidden.has(p)).sort(byNumber)]))
+  return {
+    order: photos.map((p) => p.id),
+    vectors: new Map(embeddings.map((e) => [e.id, e.vector])),
+    present,
+    shown,
+    scenes,
+  }
+}
+
+function withEveryone(index: Index, photoId: string, personIds: string[]): boolean {
+  const present = index.present.get(photoId)
+  return personIds.every((p) => present?.has(p))
+}
+
+function toHit(index: Index, id: string, score: number | null): SearchHit {
+  const vector = index.vectors.get(id)
+  return {
+    id,
+    score,
+    personIds: index.shown.get(id) ?? [],
+    scenes: vector ? sceneLabels(vector, index.scenes).map((s) => s.label) : [],
+  }
+}
+
+// Ranked by similarity to `text`; with no text, every photo with the people in it, oldest first.
+export async function searchPhotos(
+  db: IDBDatabase,
+  embedTexts: EmbedTexts,
+  text: string,
+  { personIds = [], limit = 200 }: SearchFilters = {},
+): Promise<SearchHit[]> {
+  const index = await loadIndex(db, embedTexts)
+  const query = text.trim()
+  if (!query) {
+    return index.order
+      .filter((id) => withEveryone(index, id, personIds))
+      .slice(0, limit)
+      .map((id) => toHit(index, id, null))
+  }
+  const [vector] = await embedTexts([`a photo of ${query}`])
+  const candidates = [...index.vectors]
+    .filter(([id]) => withEveryone(index, id, personIds))
+    .map(([id, v]) => ({ id, vector: v }))
+  return rankByText(vector, candidates)
+    .slice(0, limit)
+    .map((s) => toHit(index, s.id, s.score))
+}
+
+export async function sceneSummary(db: IDBDatabase, embedTexts: EmbedTexts): Promise<Partial<Record<SceneLabel, number>>> {
+  const index = await loadIndex(db, embedTexts)
+  const counts: Partial<Record<SceneLabel, number>> = {}
+  for (const v of index.vectors.values()) {
+    for (const { label } of sceneLabels(v, index.scenes)) counts[label] = (counts[label] ?? 0) + 1
+  }
+  return counts
+}
+
+// The agent's `search_photos` browser tool (server/routers/agent.py). Results carry ids and scene
+// labels only, within the server's limits.
+export type SearchPhotosInput = { scene: SceneLabel | ''; person_ids: string[]; limit: number }
+export type SearchPhotosResult = { photos: { id: string; person_ids: string[]; scenes: SceneLabel[] }[] }
+
+const MAX_TOOL_LIMIT = 200
+const MAX_PERSON_IDS = 50
+
+export class ToolInputError extends Error {}
+
+export function parseSearchPhotosInput(input: Record<string, unknown>): SearchPhotosInput {
+  const { scene, person_ids: personIds, limit } = input
+  if (scene !== '' && !SCENE_LABELS.includes(scene as SceneLabel)) throw new ToolInputError('scene')
+  if (!Array.isArray(personIds) || personIds.some((p) => typeof p !== 'string' || !/^P\d{1,6}$/.test(p))) {
+    throw new ToolInputError('person_ids')
+  }
+  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1) throw new ToolInputError('limit')
+  return { scene: scene as SceneLabel | '', person_ids: personIds as string[], limit: Math.min(limit, MAX_TOOL_LIMIT) }
+}
+
+export async function runSearchPhotosTool(
+  db: IDBDatabase,
+  embedTexts: EmbedTexts,
+  input: Record<string, unknown>,
+): Promise<SearchPhotosResult> {
+  const { scene, person_ids: personIds, limit } = parseSearchPhotosInput(input)
+  const index = await loadIndex(db, embedTexts)
+  let ids = index.order.filter((id) => withEveryone(index, id, personIds))
+  if (scene) {
+    const scored = ids.flatMap((id) => {
+      const v = index.vectors.get(id)
+      const match = v && sceneLabels(v, index.scenes).find((s) => s.label === scene)
+      return match ? [{ id, p: match.probability }] : []
+    })
+    ids = scored.sort((a, b) => b.p - a.p).map((s) => s.id)
+  }
+  return {
+    photos: ids.slice(0, limit).map((id) => {
+      const h = toHit(index, id, null)
+      return { id, person_ids: h.personIds.slice(0, MAX_PERSON_IDS), scenes: h.scenes }
+    }),
+  }
+}

@@ -6,6 +6,8 @@ import { useLargeUrls } from './thumbs.ts'
 import ActionBar from './ActionBar.tsx'
 import Drawer from './Drawer.tsx'
 import PhotoPreview from './PhotoPreview.tsx'
+import PhotoSearch from './PhotoSearch.tsx'
+import type { SearchHit } from './search/search.ts'
 import UndoToast from './UndoToast.tsx'
 import { animateDrawerClosed } from './drawerControl.ts'
 import { createFaceWorker, type ScanProgress, scanLibrary } from './faces/scanner.ts'
@@ -63,6 +65,7 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
   const [scan, setScan] = useState<ScanProgress | null>(null)
   const [scanError, setScanError] = useState('')
   const [stopper, setStopper] = useState<AbortController | null>(null)
+  const [hits, setHits] = useState<SearchHit[] | null>(null)
 
   useEffect(() => {
     let opened: IDBDatabase | undefined
@@ -142,6 +145,8 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
     onChange()
   }
 
+  const byId = new Map(photos.map((p) => [p.id, p]))
+  const shown = hits ? hits.flatMap((h) => byId.get(h.id) ?? []) : photos
   const selected = open?.kind === 'photo' ? open.id : null
   const selectedPhoto = photos.find((p) => p.id === selected)
   const closeDrawer = useCallback(() => setOpen(null), [])
@@ -260,9 +265,12 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
           )}
           {error && <p className="error">{error}</p>}
           {photos.length === 0 && !busy && Empty && <Empty choose={choose} />}
+          {db && photos.length > 0 && !busy && (
+            <PhotoSearch db={db} photoCount={photos.length} revision={revision} onResults={setHits} />
+          )}
           {db && photos.length > 0 && (
             <ul className="grid">
-              {photos.map((p) => (
+              {(busy ? photos : shown).map((p) => (
                 <Thumb key={p.id} db={db} photo={p} />
               ))}
             </ul>
@@ -314,8 +322,9 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
               <h2>Photos</h2>
               <span className="hint">Choose a photo to see who is in it</span>
             </div>
+            <PhotoSearch db={db} photoCount={photos.length} revision={revision} onResults={setHits} />
             <ul className="grid">
-              {photos.map((p) => (
+              {shown.map((p) => (
                 <Thumb
                   key={p.id}
                   db={db}

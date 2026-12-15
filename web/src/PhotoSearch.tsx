@@ -1,0 +1,152 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { listPeople, type PersonRecord } from './faces/storage.ts'
+import PersonPicker from './PersonPicker.tsx'
+import { type Clip, createClipWorker, type EmbedProgress, embedLibrary } from './search/clip.ts'
+import { parseQuery } from './search/rank.ts'
+import { type SearchHit, searchPhotos } from './search/search.ts'
+
+type Props = {
+  db: IDBDatabase
+  photoCount: number
+  revision: number
+  onResults: (hits: SearchHit[] | null) => void
+}
+
+type Status =
+  | { kind: 'idle' }
+  | { kind: 'indexing'; progress: EmbedProgress }
+  | { kind: 'searching' }
+  | { kind: 'done'; count: number }
+  | { kind: 'error' }
+
+const DEBOUNCE_MS = 250
+
+export default function PhotoSearch({ db, photoCount, revision, onResults }: Props) {
+  const [query, setQuery] = useState('')
+  const [picked, setPicked] = useState<string[]>([])
+  const [people, setPeople] = useState<PersonRecord[]>([])
+  const [status, setStatus] = useState<Status>({ kind: 'idle' })
+  const clip = useRef<Clip | null>(null)
+  const indexing = useRef<Promise<void> | null>(null)
+
+  useEffect(() => {
+    void listPeople(db).then(setPeople)
+  }, [db, revision])
+
+  useEffect(
+    () => () => {
+      clip.current?.dispose()
+      clip.current = null
+      onResults(null)
+    },
+    [onResults],
+  )
+
+  // New photos since the last search are embedded before the next one.
+  useEffect(() => {
+    indexing.current = null
+  }, [photoCount])
+
+  const ensureIndexed = useCallback((): Promise<void> => {
+    clip.current ??= createClipWorker()
+    const worker = clip.current
+    indexing.current ??= embedLibrary(db, worker.embedImage, (progress) => {
+      if (progress.total > 0 && progress.done < progress.total) setStatus({ kind: 'indexing', progress })
+    })
+      .then(() => undefined)
+      .catch((err) => {
+        indexing.current = null
+        throw err
+      })
+    return indexing.current
+  }, [db])
+
+  const named = useMemo(() => people.filter((p) => !p.hidden).map((p) => ({ id: p.id, name: p.name })), [people])
+  const parsed = useMemo(() => parseQuery(query, named), [query, named])
+  const personIds = useMemo(() => [...new Set([...picked, ...parsed.personIds])], [picked, parsed.personIds])
+
+  const active = parsed.text !== '' || personIds.length > 0
+
+  useEffect(() => {
+    if (!active) {
+      onResults(null)
+      return
+    }
+    let cancelled = false
+    const timer = setTimeout(async () => {
+      try {
+        await ensureIndexed()
+        if (cancelled || !clip.current) return
+        setStatus({ kind: 'searching' })
+        const hits = await searchPhotos(db, clip.current.embedTexts, parsed.text, { personIds })
+        if (cancelled) return
+        onResults(hits)
+        setStatus({ kind: 'done', count: hits.length })
+      } catch {
+        if (!cancelled) setStatus({ kind: 'error' })
+      }
+    }, DEBOUNCE_MS)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [db, active, parsed.text, personIds, revision, onResults, ensureIndexed])
+
+  const label = (id: string) => people.find((p) => p.id === id)?.name || id
+  const options = named.filter((p) => !personIds.includes(p.id)).map((p) => ({ id: p.id, name: p.name || p.id, detail: p.name ? p.id : undefined }))
+
+  return (
+    <div className="photo-search">
+      <div className="photo-search-row">
+        <input
+          className="people-search photo-search-input"
+          type="search"
+          placeholder="Search photos, e.g. rings close-up or P3 dancing"
+          aria-label="Search photos"
+          value={query}
+          onFocus={() => void ensureIndexed().catch(() => setStatus({ kind: 'error' }))}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        {options.length > 0 && <PersonPicker label="With…" options={options} onPick={(id) => setPicked((p) => [...p, id])} compact />}
+        {personIds.map((id) => (
+          <span key={id} className={`chip${picked.includes(id) ? '' : ' pending'}`}>
+            {label(id)}
+            {picked.includes(id) && (
+              <button type="button" aria-label={`Remove ${label(id)}`} onClick={() => setPicked((p) => p.filter((x) => x !== id))}>
+                ×
+              </button>
+            )}
+          </span>
+        ))}
+      </div>
+      {active && <SearchStatus status={status} text={parsed.text} />}
+    </div>
+  )
+}
+
+function SearchStatus({ status, text }: { status: Status; text: string }) {
+  switch (status.kind) {
+    case 'indexing':
+      return (
+        <div className="photo-search-status">
+          <progress className="scan-bar" value={status.progress.done} max={status.progress.total} />
+          <p className="hint">
+            Preparing search: {status.progress.done} of {status.progress.total} photos. The search model downloads once,
+            then everything runs in this browser.
+          </p>
+        </div>
+      )
+    case 'searching':
+      return <p className="hint photo-search-status">Searching…</p>
+    case 'done':
+      return (
+        <p className="hint photo-search-status">
+          {status.count === 0 ? 'No matching photos.' : `${status.count} ${status.count === 1 ? 'photo' : 'photos'}${text ? ', best match first' : ''}`}
+        </p>
+      )
+    case 'error':
+      return <p className="error photo-search-status">Search could not run in this browser.</p>
+    default:
+      return null
+  }
+}
