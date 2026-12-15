@@ -7,6 +7,7 @@ import {
   loadDay,
   mergeWithNext,
   movePart,
+  movePartTo,
   movePhotosToPart,
   newPartFrom,
   refreshDay,
@@ -16,6 +17,7 @@ import {
 } from './day/storage.ts'
 import { createClipWorker } from './search/clip.ts'
 import { useThumbUrls } from './thumbs.ts'
+import Dropdown from './Dropdown.tsx'
 import './day/day.css'
 
 type Props = { db: IDBDatabase; photoCount: number; revision: number; wordSearch: boolean }
@@ -32,6 +34,8 @@ export default function DayParts({ db, photoCount, revision, wordSearch }: Props
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [groupName, setGroupName] = useState('')
   const [error, setError] = useState('')
+  const [movingPart, setMovingPart] = useState<string | null>(null)
+  const [dropAt, setDropAt] = useState<number | null>(null)
   const thumb = useThumbUrls(db)
   const sweep = useRef<Sweep | null>(null)
   const pointer = useRef({ x: 0, y: 0 })
@@ -171,6 +175,11 @@ export default function DayParts({ db, photoCount, revision, wordSearch }: Props
   const chosen = [...selected]
   const full = day.parts.length >= MAX_PARTS
 
+  function endPartDrag() {
+    setMovingPart(null)
+    setDropAt(null)
+  }
+
   function group() {
     if (full) return
     void change(() => newPartFrom(db, chosen, groupName.trim()), true)
@@ -180,7 +189,7 @@ export default function DayParts({ db, photoCount, revision, wordSearch }: Props
     <section className="card day-parts">
       <div className="library-bar">
         <h2>Parts of the day</h2>
-        <span className="hint">Drag across photos to select them, then name the group and press Enter. Shift-click extends, ⌘-click adds. Names stay on this device.</span>
+        <span className="hint">Drag across photos to select them, then name the group and press Enter. Shift-click extends, ⌘-click adds. Drag ⠿ to reorder parts. Names stay on this device.</span>
         <button
           type="button"
           className="link"
@@ -195,10 +204,73 @@ export default function DayParts({ db, photoCount, revision, wordSearch }: Props
       </div>
       {!day.timed && <p className="hint">These photos have no camera time, so parts are grouped by how they look and their order is a guess.</p>}
       {error && <p className="error">{error}</p>}
-      <div ref={scroller} className={sweeping ? 'day-timeline sweeping' : 'day-timeline'}>
+      <div
+        ref={scroller}
+        className={['day-timeline', sweeping && 'sweeping', movingPart && 'reordering'].filter(Boolean).join(' ')}
+        onDragOver={(e) => {
+          if (!movingPart || !scroller.current) return
+          e.preventDefault()
+          const r = scroller.current.getBoundingClientRect()
+          if (e.clientY < r.top + 40) scroller.current.scrollBy(0, -12)
+          else if (e.clientY > r.bottom - 40) scroller.current.scrollBy(0, 12)
+        }}
+        onDrop={(e) => {
+          e.preventDefault()
+          if (movingPart && dropAt !== null) {
+            const id = movingPart
+            const to = dropAt
+            void change(() => movePartTo(db, id, to))
+          }
+          endPartDrag()
+        }}
+      >
         {day.parts.map((part, i) => (
-          <section key={part.id} className={part.skipped ? 'day-part skipped' : 'day-part'} aria-label={name(part, i)}>
+          <section
+            key={part.id}
+            className={[
+              'day-part',
+              part.skipped && 'skipped',
+              movingPart === part.id && 'moving',
+              dropAt === i && movingPart && 'drop-before',
+              dropAt === i + 1 && i === day.parts.length - 1 && movingPart && 'drop-after',
+            ]
+              .filter(Boolean)
+              .join(' ')}
+            aria-label={name(part, i)}
+            onDragOver={(e) => {
+              if (!movingPart) return
+              e.preventDefault()
+              const r = e.currentTarget.getBoundingClientRect()
+              setDropAt(e.clientY < r.top + r.height / 2 ? i : i + 1)
+            }}
+          >
             <header className="day-head">
+              <button
+                type="button"
+                className="day-grip"
+                draggable
+                aria-label={`Move ${name(part, i)}: drag, or use the up and down arrow keys`}
+                title="Drag to reorder"
+                onDragStart={(e) => {
+                  e.dataTransfer.effectAllowed = 'move'
+                  e.dataTransfer.setData('text/plain', part.id)
+                  const head = e.currentTarget.parentElement
+                  if (head) e.dataTransfer.setDragImage(head, 16, 16)
+                  setTimeout(() => setMovingPart(part.id))
+                }}
+                onDragEnd={endPartDrag}
+                onKeyDown={(e) => {
+                  const by = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0
+                  if (!by || i + by < 0 || i + by >= day.parts.length) return
+                  e.preventDefault()
+                  const grip = e.currentTarget
+                  void change(() => movePart(db, part.id, by)).then(() => grip.focus())
+                }}
+              >
+                <svg viewBox="0 0 10 14" width="10" height="14" aria-hidden="true">
+                  {[2, 7, 12].flatMap((y) => [2, 8].map((x) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.3" fill="currentColor" />))}
+                </svg>
+              </button>
               <input
                 aria-label={`Name part ${i + 1}`}
                 value={drafts[part.id] ?? part.label}
@@ -271,23 +343,16 @@ export default function DayParts({ db, photoCount, revision, wordSearch }: Props
           <button type="submit" disabled={full}>
             Make a part
           </button>
-          <label>
-            or add to{' '}
-            <select
-              value=""
-              onChange={(e) => {
-                const to = e.target.value
-                if (to) void change(() => movePhotosToPart(db, chosen, to), true)
-              }}
-            >
-              <option value="">a part…</option>
-              {day.parts.map((p, i) => (
-                <option key={p.id} value={p.id}>
-                  {name(p, i)}
-                </option>
-              ))}
-            </select>
-          </label>
+          <span className="day-add-to">
+            or{' '}
+            <Dropdown
+              label="Add the selected photos to a part"
+              trigger="add to a part"
+              width={240}
+              options={day.parts.map((p, i) => ({ id: p.id, name: name(p, i), detail: String(p.photoIds.length) }))}
+              onPick={(to) => void change(() => movePhotosToPart(db, chosen, to), true)}
+            />
+          </span>
           <button type="button" className="link" onClick={clear}>
             Clear (Esc)
           </button>

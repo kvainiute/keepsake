@@ -182,6 +182,17 @@ export function movePart(db: IDBDatabase, partId: string, by: -1 | 1): Promise<v
   })
 }
 
+// Puts the part at `index` in the day's order, counted before the move.
+export function movePartTo(db: IDBDatabase, partId: string, index: number): Promise<void> {
+  return writeParts(db, (parts) => {
+    const i = parts.findIndex((p) => p.id === partId)
+    if (i < 0) return parts
+    const out = parts.filter((p) => p.id !== partId)
+    out.splice(Math.max(0, Math.min(out.length, index > i ? index - 1 : index)), 0, parts[i])
+    return out
+  })
+}
+
 export async function mergeWithNext(db: IDBDatabase, partId: string): Promise<void> {
   const day = await loadDay(db)
   const i = day.parts.findIndex((p) => p.id === partId)

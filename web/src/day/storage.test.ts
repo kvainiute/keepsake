@@ -5,6 +5,7 @@ import {
   loadDay,
   mergeWithNext,
   movePart,
+  movePartTo,
   movePhotosToPart,
   movePhotoToPart,
   newPartFrom,
@@ -77,6 +78,18 @@ describe('parts of the day', () => {
     ])
     expect(day.parts[0].id).toBe(first.id)
     expect(day.parts[1].label).toBe('Ceremony')
+    db.close()
+  })
+
+  it('moves a part to any place in the day', async () => {
+    const db = await wedding()
+    const [a, b, c] = (await refreshDay(db)).parts
+    await movePartTo(db, a.id, 3)
+    expect((await loadDay(db)).parts.map((p) => p.id)).toEqual([b.id, c.id, a.id])
+    await movePartTo(db, c.id, 0)
+    expect((await loadDay(db)).parts.map((p) => p.id)).toEqual([c.id, b.id, a.id])
+    await movePartTo(db, b.id, 1)
+    expect((await loadDay(db)).parts.map((p) => p.id)).toEqual([c.id, b.id, a.id])
     db.close()
   })
 

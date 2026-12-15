@@ -1976,3 +1976,69 @@ button.ghost kbd {
 .library > .progress-steps {
   padding: 12px 16px 0;
 }
+
+button.dropdown-trigger,
+button.dropdown-trigger:hover {
+  min-height: 0;
+  gap: 6px;
+  padding: 6px 10px 6px 12px;
+  border: 0.5px solid var(--separator);
+  border-radius: 8px;
+  background: var(--bg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  color: var(--label);
+  font: 500 13px/1.2 var(--font);
+  transform: none;
+}
+
+button.dropdown-trigger:hover,
+button.dropdown-trigger.is-open {
+  background: var(--bg-grouped);
+}
+
+button.dropdown-trigger svg {
+  color: var(--label-2);
+  transition: transform 0.2s ease;
+}
+
+button.dropdown-trigger.is-open svg {
+  transform: rotate(180deg);
+}
+
+button.dropdown-trigger.is-button,
+button.dropdown-trigger.is-button:hover {
+  min-height: 30px;
+  padding: 0 12px 0 14px;
+  border: none;
+  border-radius: 999px;
+  box-shadow: none;
+  background: var(--fill);
+  font-size: 14px;
+}
+
+button.dropdown-trigger.is-button:hover,
+button.dropdown-trigger.is-button.is-open {
+  background: #e2e2e7;
+}
+
+button.dropdown-trigger.is-chip,
+button.dropdown-trigger.is-chip:hover {
+  padding: 3px 6px 3px 8px;
+  border-radius: 7px;
+  font-size: 12px;
+}
+
+.dropdown-check {
+  width: 14px;
+  flex-shrink: 0;
+  text-align: center;
+  font-size: 12px;
+}
+
+.dropdown .picker-option {
+  padding: 7px 8px;
+}
+
+.spread-tools .dropdown-trigger {
+  margin-right: 4px;
+}
