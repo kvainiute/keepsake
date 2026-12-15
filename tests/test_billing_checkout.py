@@ -33,6 +33,8 @@ def stripe_configured(monkeypatch):
     settings = get_settings()
     monkeypatch.setattr(settings, "stripe_secret_key", "sk_test_x")
     monkeypatch.setattr(settings, "stripe_price_event_pass", "price_event")
+    monkeypatch.setattr(settings, "stripe_price_ai_credits", "price_credits")
+    monkeypatch.setattr(settings, "ai_credits_pack_size", 10)
     monkeypatch.setattr(settings, "app_url", "https://app.example.com/")
 
 
@@ -72,7 +74,7 @@ def test_checkout_creates_session_for_user(https_client, stripe_calls):
     assert "buyer@example.com" not in json.dumps(call)
 
 
-@pytest.mark.parametrize("body", [{"kind": "ai_credits"}, {"kind": "lifetime"}, {}, {"kind": None}])
+@pytest.mark.parametrize("body", [{"kind": "lifetime"}, {}, {"kind": None}])
 def test_checkout_rejects_unknown_kind(https_client, stripe_calls, body):
     _sign_in(https_client, "buyer@example.com")
     assert https_client.post("/api/billing/checkout", json=body).status_code == 422
@@ -87,6 +89,24 @@ def test_checkout_unconfigured_returns_503(https_client, stripe_calls, monkeypat
     assert stripe_calls == []
 
 
+def test_checkout_sells_a_pack_of_ai_credits(https_client, stripe_calls):
+    _sign_in(https_client, "buyer@example.com")
+    res = https_client.post("/api/billing/checkout", json={"kind": "ai_credits"})
+    assert res.status_code == 200
+    (call,) = stripe_calls
+    assert call["metadata"] == {"kind": "ai_credits", "quantity": "10"}
+    assert call["line_items"] == [{"price": "price_credits", "quantity": 1}]
+
+
+@pytest.mark.parametrize(("field", "value"), [("stripe_price_ai_credits", ""), ("ai_credits_pack_size", 0)])
+def test_ai_credits_unconfigured_returns_503(https_client, stripe_calls, monkeypatch, field, value):
+    _sign_in(https_client, "buyer@example.com")
+    monkeypatch.setattr(get_settings(), field, value)
+    assert https_client.post("/api/billing/checkout", json={"kind": "ai_credits"}).status_code == 503
+    assert https_client.post("/api/billing/checkout", json={"kind": "event_pass"}).status_code == 200
+    assert len(stripe_calls) == 1
+
+
 def test_checkout_stripe_error_returns_502(https_client, stripe_configured, monkeypatch):
     _sign_in(https_client, "buyer@example.com")
 
@@ -98,9 +118,10 @@ def test_checkout_stripe_error_returns_502(https_client, stripe_configured, monk
     assert res.status_code == 502
 
 
-def test_checkout_session_is_granted_by_webhook(https_client, stripe_calls):
+@pytest.mark.parametrize(("kind", "quantity"), [("event_pass", 1), ("ai_credits", 10)])
+def test_checkout_session_is_granted_by_webhook(https_client, stripe_calls, kind, quantity):
     user_id = _sign_in(https_client, "buyer@example.com")
-    https_client.post("/api/billing/checkout", json={"kind": "event_pass"})
+    https_client.post("/api/billing/checkout", json={"kind": kind})
     call = stripe_calls[0]
 
     payload = json.dumps(
@@ -124,7 +145,7 @@ def test_checkout_session_is_granted_by_webhook(https_client, stripe_calls):
     assert res.json() == {"status": "ok"}
 
     rows = https_client.get("/api/me/entitlements").json()
-    assert [(r["kind"], r["quantity"]) for r in rows] == [("event_pass", 1)]
+    assert [(r["kind"], r["quantity"]) for r in rows] == [(kind, quantity)]
     with _session_factory()() as s:
         assert s.get(Entitlement, rows[0]["id"]).user_id == user_id
 
