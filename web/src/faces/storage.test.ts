@@ -12,6 +12,11 @@ import {
   duplicateSuggestions,
   getExpectedPeople,
   getFaceCrop,
+  mergeAll,
+  moveFaces,
+  restorePeople,
+  setPeopleHidden,
+  snapshotPeople,
   markDifferentPeople,
   pendingScans,
   setExpectedPeople,
@@ -238,6 +243,63 @@ describe('face storage', () => {
     expect(next[0]).not.toEqual(first[0])
     expect(likelyDuplicates([people[0], person('P9', randomUnit(r))], new Set())).toEqual([])
     expect(likelyDuplicates([people[0], person('P2', people[1].sum, 'P1')], new Set())).toEqual([])
+  })
+
+  it('undoes a merge, a hide and a “different people” answer from a snapshot', async () => {
+    const db = await libraryWithPhotos(3)
+    await saveScan(db, 'photo_1', [face(alice)])
+    await saveScan(db, 'photo_2', [face(alice)])
+    await saveScan(db, 'photo_3', [face(bob)])
+    await groupUnassignedFaces(db, 0.999)
+    const [p1, p2, p3] = (await listPeople(db)).map((p) => p.id)
+    await renamePerson(db, p2, 'Alice')
+    const before = await listFaces(db)
+    const snapshot = await snapshotPeople(db, [p1, p2, p3])
+
+    await mergeAll(db, p1, [p2, p3])
+    await setPeopleHidden(db, [p1], true)
+    await markDifferentPeople(db, p1, p3)
+    expect((await listPeople(db)).map((p) => [p.id, p.name, !!p.hidden])).toEqual([[p1, 'Alice', true]])
+
+    await restorePeople(db, snapshot)
+    expect((await listPeople(db)).map((p) => [p.id, p.name, !!p.hidden])).toEqual([
+      [p1, '', false],
+      [p2, 'Alice', false],
+      [p3, '', false],
+    ])
+    expect((await listFaces(db)).map((f) => f.personId)).toEqual(before.map((f) => f.personId))
+    db.close()
+  })
+
+  it('moves several faces to a new person and undoes it', async () => {
+    const db = await libraryWithPhotos(3)
+    for (const id of ['photo_1', 'photo_2', 'photo_3']) await saveScan(db, id, [face(alice)])
+    await groupUnassignedFaces(db, 0.999)
+    const [p1] = (await listPeople(db)).map((p) => p.id)
+    const [f1, f2, f3] = (await listFaces(db)).map((f) => f.id)
+    await moveFaces(db, [f1, f2, f3], p1)
+    expect((await listPeople(db)).map((p) => p.id)).toEqual([p1])
+    const snapshot = await snapshotPeople(db, [p1])
+
+    const made = await moveFaces(db, [f1, f2], null)
+    expect((await listFaces(db)).map((f) => f.personId)).toEqual([made, made, p1])
+
+    await restorePeople(db, snapshot, [made])
+    expect((await listPeople(db)).map((p) => p.id)).toEqual([p1])
+    expect((await listFaces(db)).map((f) => [f.id, f.personId])).toEqual([[f1, p1], [f2, p1], [f3, p1]])
+    db.close()
+  })
+
+  it('leaves hidden people out of the same-person questions', async () => {
+    const db = await libraryWithPhotos(2)
+    await saveScan(db, 'photo_1', [face(alice)])
+    await saveScan(db, 'photo_2', [face(alice)])
+    await groupUnassignedFaces(db, 0.999)
+    const [p1] = (await listPeople(db)).map((p) => p.id)
+    expect(await duplicateSuggestions(db)).toHaveLength(1)
+    await setPeopleHidden(db, [p1], true)
+    expect(await duplicateSuggestions(db)).toEqual([])
+    db.close()
   })
 
   it('upgrades a version 1 library in place', async () => {

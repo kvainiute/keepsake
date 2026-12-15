@@ -5,6 +5,8 @@ import { hasDirectoryPicker, photosFromFileList, pickFolderWithFsAccess } from '
 import { useLargeUrls } from './thumbs.ts'
 import ActionBar from './ActionBar.tsx'
 import Drawer from './Drawer.tsx'
+import PhotoPreview from './PhotoPreview.tsx'
+import UndoToast from './UndoToast.tsx'
 import { animateDrawerClosed } from './drawerControl.ts'
 import { createFaceWorker, type ScanProgress, scanLibrary } from './faces/scanner.ts'
 import {
@@ -297,6 +299,8 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
       {current === 'results' && db && (
         <>
           <Suggestions db={db} photos={photos} revision={revision} onChange={onChange} />
+          <UndoToast onUndone={onChange} />
+          <PhotoPreview db={db} photos={photos} />
           <People
             db={db}
             photos={photos}
