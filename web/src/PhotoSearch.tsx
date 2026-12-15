@@ -143,7 +143,6 @@ export default function PhotoSearch({ db, photoCount, revision, wordSearch, onWo
       {(active || status.kind === 'indexing') && <SearchStatus status={status} />}
       {!wordSearch && (
         <WordSearchOffer
-          typed={parsed.text !== ''}
           photoCount={photoCount}
           onAccept={async () => {
             await onWordSearch(true)
@@ -155,31 +154,22 @@ export default function PhotoSearch({ db, photoCount, revision, wordSearch, onWo
   )
 }
 
-type OfferProps = { typed: boolean; photoCount: number; onAccept: () => Promise<void> }
+type OfferProps = { photoCount: number; onAccept: () => Promise<void> }
 
-function WordSearchOffer({ typed, photoCount, onAccept }: OfferProps) {
-  const [asking, setAsking] = useState(false)
-  if (!asking) {
-    return (
-      <p className="hint photo-search-status">
-        {typed && 'Search by words is off, so only people filter these photos. '}
-        <button type="button" className="link" onClick={() => setAsking(true)}>
-          Search by what is in the photos…
-        </button>
-      </p>
-    )
-  }
+function WordSearchOffer({ photoCount, onAccept }: OfferProps) {
+  const [dismissed, setDismissed] = useState(false)
+  if (dismissed) return null
   return (
     <div className="photo-search-offer">
       <p>
-        <strong>Turn on search by words?</strong>
+        <strong>Turn on advanced search?</strong>
         <span className="hint">
           Finds photos by what is in them, like “cake” or “rings close-up”. {WORD_SEARCH_COST} Then {photoCount}{' '}
           {photoCount === 1 ? 'photo is' : 'photos are'} prepared in this browser.
         </span>
       </p>
       <div className="photo-search-offer-actions">
-        <button type="button" className="link" onClick={() => setAsking(false)}>
+        <button type="button" className="link" onClick={() => setDismissed(true)}>
           Not now
         </button>
         <button type="button" onClick={() => void onAccept()}>

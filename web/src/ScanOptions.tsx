@@ -163,7 +163,7 @@ function WordSearchChoice({
           onChange={(e) => onChange(e.target.checked)}
         />
         <span>
-          <strong>Also make photos searchable by words</strong>
+          <strong>Also turn on advanced search</strong>
           <span className="hint">
             Find photos by what is in them, like “cake” or “rings close-up”.{" "}
             {WORD_SEARCH_COST} You can still filter by people without it.
