@@ -1,4 +1,4 @@
-import { type MouseEvent, type PointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { MAX_PARTS } from './day/parts.ts'
 import { partScenes, type SceneCount } from './day/scenes.ts'
 import {
@@ -10,6 +10,7 @@ import {
   movePartTo,
   movePhotosToPart,
   newPartFrom,
+  placePhotos,
   refreshDay,
   regroupDay,
   renamePart,
@@ -39,8 +40,15 @@ type Gesture =
 const EDGE = 48
 
 const MOVE_PX = 6
-const TILE = 112
-const PART_MIN = 420
+const HOLD_MS = 350
+const TILE_SIZES = { Small: 64, Medium: 104, Large: 160 }
+type TileSize = keyof typeof TILE_SIZES
+const TILE_SIZE = 'keepsake.photoSize'
+
+function loadTileSize(): TileSize {
+  const saved = localStorage.getItem(TILE_SIZE)
+  return saved && saved in TILE_SIZES ? (saved as TileSize) : 'Medium'
+}
 
 export default function DayParts({ db, photoIds, revision, wordSearch, search, hits, openId, onOpen }: Props) {
   const [day, setDay] = useState<Day | null>(null)
@@ -55,9 +63,13 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
   const [error, setError] = useState('')
   const [movingPart, setMovingPart] = useState<string | null>(null)
   const [dropAt, setDropAt] = useState<number | null>(null)
+  const [tileSize, setTileSize] = useState<TileSize>(loadTileSize)
+  const [activePart, setActivePart] = useState<string | null>(null)
   const thumb = useThumbUrls(db)
   const pointer = useRef({ x: 0, y: 0 })
   const swallowClick = useRef(false)
+  const hold = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const [insertAt, setInsertAt] = useState<{ photo: string; side: 'before' | 'after' } | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -96,7 +108,10 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
     let frame = 0
     const move = (e: globalThis.PointerEvent) => {
       pointer.current = { x: e.clientX, y: e.clientY }
-      if (!gesture.active && Math.hypot(e.clientX - gesture.x, e.clientY - gesture.y) > MOVE_PX) setGesture({ ...gesture, active: true })
+      if (!gesture.active && Math.hypot(e.clientX - gesture.x, e.clientY - gesture.y) > MOVE_PX) {
+        clearTimeout(hold.current)
+        setGesture({ ...gesture, active: true })
+      }
     }
     const end = (e: globalThis.PointerEvent) => {
       if (gesture.active) {
@@ -104,12 +119,16 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
         if (gesture.kind === 'carry') {
           const to = partAt(e.clientX, e.clientY)
           const ids = [...selected]
-          const target = day?.parts.find((p) => p.id === to)
-          if (to && target && ids.some((id) => !target.photoIds.includes(id))) void change(() => movePhotosToPart(db, ids, to), true)
+          const at = insertionAt(e.clientX, e.clientY)
+          const target = day?.parts.find((p) => p.id === (at?.part ?? to))
+          if (at) void change(() => placePhotos(db, ids, at.part, at.before), true)
+          else if (to && target && ids.some((id) => !target.photoIds.includes(id))) void change(() => movePhotosToPart(db, ids, to), true)
         }
       }
+      clearTimeout(hold.current)
       setGesture(null)
       setCarryOver(null)
+      setInsertAt(null)
     }
     const tick = () => {
       const { x, y } = pointer.current
@@ -121,6 +140,7 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
           if (id) setSelected(new Set([...gesture.base, ...between(gesture.start, id)]))
         } else {
           setCarryOver(partAt(x, y))
+          setInsertAt(insertionAt(x, y))
           setPointerAt({ x, y })
         }
       }
@@ -144,6 +164,19 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [selected.size])
+
+  // Where carried photos would land: before a photo, or at the end of its part when past the last one.
+  function insertionAt(x: number, y: number): { part: string; before: string | null; photo: string; side: 'before' | 'after' } | null {
+    const el = document.elementFromPoint(x, y)?.closest<HTMLElement>('.day-timeline [data-photo]')
+    const photo = el?.dataset.photo
+    const part = el?.closest<HTMLElement>('[data-part]')?.dataset.part
+    if (!el || !photo || !part || selected.has(photo)) return null
+    const r = el.getBoundingClientRect()
+    const side = x < r.left + r.width / 2 ? 'before' : 'after'
+    const ids = day?.parts.find((p) => p.id === part)?.photoIds ?? []
+    const before = side === 'before' ? photo : (ids.slice(ids.indexOf(photo) + 1).find((id) => !selected.has(id)) ?? null)
+    return { part, before, photo, side }
+  }
 
   function partAt(x: number, y: number): string | null {
     return document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-part]')?.dataset.part ?? null
@@ -186,11 +219,20 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
       return
     }
     pointer.current = { x: e.clientX, y: e.clientY }
-    if (selected.has(id) && !(e.metaKey || e.ctrlKey) && day?.parts.length && !hits) {
+    const canCarry = day?.parts.length && !hits
+    if (canCarry && selected.has(id) && !(e.metaKey || e.ctrlKey)) {
       setGesture({ kind: 'carry', x: e.clientX, y: e.clientY, active: false })
       return
     }
     setGesture({ kind: 'sweep', start: id, base: new Set(selected), x: e.clientX, y: e.clientY, active: false })
+    if (!canCarry) return
+    const [x, y] = [e.clientX, e.clientY]
+    hold.current = setTimeout(() => {
+      setSelected(new Set([...selected, id]))
+      swallowClick.current = true
+      setGesture({ kind: 'carry', x, y, active: true })
+      setPointerAt(pointer.current)
+    }, HOLD_MS)
   }
 
   function activate(e: MouseEvent, id: string) {
@@ -200,6 +242,34 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
     }
     if (e.metaKey || e.ctrlKey || selected.size) toggle(id)
     else onOpen(id)
+  }
+
+  useEffect(() => {
+    if (hits || !day?.parts.length) return
+    let frame = 0
+    const onScroll = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        const sections = [...document.querySelectorAll<HTMLElement>('.day-part[data-part]')]
+        const current = sections.filter((el) => el.getBoundingClientRect().top < 140).at(-1) ?? sections[0]
+        setActivePart(current?.dataset.part ?? null)
+      })
+    }
+    onScroll()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+      cancelAnimationFrame(frame)
+    }
+  }, [hits, day])
+
+  function jumpTo(partId: string) {
+    document.getElementById(`part-${partId}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  function pickSize(size: TileSize) {
+    setTileSize(size)
+    localStorage.setItem(TILE_SIZE, size)
   }
 
   function endPartDrag() {
@@ -221,7 +291,16 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
   const tile = (id: string) => (
     <li
       key={id}
-      className={[selected.has(id) && 'selected', openId === id && 'open', carrying && selected.has(id) && 'carried'].filter(Boolean).join(' ') || undefined}
+      className={
+        [
+          selected.has(id) && 'selected',
+          openId === id && 'open',
+          carrying && selected.has(id) && 'carried',
+          carrying && insertAt?.photo === id && `insert-${insertAt.side}`,
+        ]
+          .filter(Boolean)
+          .join(' ') || undefined
+      }
     >
       <button
         type="button"
@@ -252,27 +331,21 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
   )
 
   return (
-    <section className={selected.size ? 'card day-parts selecting' : 'card day-parts'}>
+    <section className={selected.size ? 'card day-parts selecting' : 'card day-parts'} style={{ '--tile': `${TILE_SIZES[tileSize]}px` } as CSSProperties}>
       <div className="library-bar">
         <h2>Photos</h2>
         <span className="hint">
           {hits
             ? `${hits.length} ${hits.length === 1 ? 'match' : 'matches'}`
-            : 'Click a photo to see who is in it. Drag across photos to select them, then drag them onto another part or make a new one.'}
+            : `${timeline.length} photos${parts.length ? ` in ${parts.length} parts of the day` : ''}. Click to open, drag across to select, hold to move.`}
         </span>
-        {!hits && parts.length > 0 && (
-          <button
-            type="button"
-            className="link"
-            onClick={() => {
-              if (window.confirm('Group the photos again? Part names, order and moves are lost. People’s names are kept.')) {
-                void change(() => regroupDay(db), true)
-              }
-            }}
-          >
-            Regroup
-          </button>
-        )}
+        <span className="toggle-group day-size" role="radiogroup" aria-label="Photo size">
+          {(Object.keys(TILE_SIZES) as TileSize[]).map((k) => (
+            <button key={k} type="button" role="radio" aria-checked={tileSize === k} className={tileSize === k ? 'is-on' : undefined} onClick={() => pickSize(k)}>
+              {k}
+            </button>
+          ))}
+        </span>
       </div>
       {search}
       {!hits && day && !day.timed && parts.length > 0 && (
@@ -282,127 +355,144 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
       {hits || !parts.length ? (
         <ul className="day-grid day-flat">{timeline.map(tile)}</ul>
       ) : (
-        <div
-          className={['day-timeline', gesture?.kind === 'sweep' && gesture.active && 'sweeping', movingPart && 'reordering', carrying && 'carrying']
-            .filter(Boolean)
-            .join(' ')}
-          onDragOver={(e) => {
-            if (!movingPart) return
-            e.preventDefault()
-            if (e.clientY < EDGE) window.scrollBy(0, -14)
-            else if (e.clientY > window.innerHeight - EDGE) window.scrollBy(0, 14)
-          }}
-          onDrop={(e) => {
-            e.preventDefault()
-            if (movingPart && dropAt !== null) {
-              const id = movingPart
-              const to = dropAt
-              void change(() => movePartTo(db, id, to))
-            }
-            endPartDrag()
-          }}
-        >
-          {parts.map((part, i) => (
-            <section
-              key={part.id}
-              data-part={part.id}
-              className={[
-                'day-part',
-                part.skipped && 'skipped',
-                movingPart === part.id && 'moving',
-                dropAt === i && movingPart && 'drop-before',
-                dropAt === i + 1 && i === parts.length - 1 && movingPart && 'drop-after',
-                carrying && carryOver === part.id && 'carry-target',
-              ]
-                .filter(Boolean)
-                .join(' ')}
-              aria-label={name(part, i)}
-              style={{ flexBasis: `${Math.max(PART_MIN, part.photoIds.length * (TILE + 6) + 30)}px` }}
+        <div className="day-layout">
+          <nav className="day-outline" aria-label="Parts of the day">
+            <div className="day-outline-head">
+              <span>Parts of the day</span>
+              <button
+                type="button"
+                className="link"
+                onClick={() => {
+                  if (window.confirm('Group the photos again? Part names, order and moves are lost. People’s names are kept.')) {
+                    void change(() => regroupDay(db), true)
+                  }
+                }}
+              >
+                Regroup
+              </button>
+            </div>
+            <ol
               onDragOver={(e) => {
-                if (!movingPart) return
+                if (movingPart) e.preventDefault()
+              }}
+              onDrop={(e) => {
                 e.preventDefault()
-                const r = e.currentTarget.getBoundingClientRect()
-                setDropAt(e.clientX < r.left + r.width / 2 ? i : i + 1)
+                if (movingPart && dropAt !== null) {
+                  const id = movingPart
+                  const to = dropAt
+                  void change(() => movePartTo(db, id, to))
+                }
+                endPartDrag()
               }}
             >
-              <header className="day-head">
-                <button
-                  type="button"
-                  className="day-grip"
+              {parts.map((part, i) => (
+                <li
+                  key={part.id}
+                  data-part={part.id}
                   draggable
-                  aria-label={`Move ${name(part, i)}: drag, or use the up and down arrow keys`}
-                  title="Drag to reorder"
+                  className={[
+                    'day-outline-item',
+                    activePart === part.id && 'active',
+                    part.skipped && 'skipped',
+                    movingPart === part.id && 'moving',
+                    movingPart && dropAt === i && 'drop-before',
+                    movingPart && dropAt === i + 1 && i === parts.length - 1 && 'drop-after',
+                    carrying && carryOver === part.id && 'carry-target',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
                   onDragStart={(e) => {
                     e.dataTransfer.effectAllowed = 'move'
                     e.dataTransfer.setData('text/plain', part.id)
-                    const head = e.currentTarget.parentElement
-                    if (head) e.dataTransfer.setDragImage(head, 16, 16)
-                    setTimeout(() => setMovingPart(part.id))
+                    setMovingPart(part.id)
                   }}
                   onDragEnd={endPartDrag}
-                  onKeyDown={(e) => {
-                    const by = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0
-                    if (!by || i + by < 0 || i + by >= parts.length) return
+                  onDragOver={(e) => {
+                    if (!movingPart) return
                     e.preventDefault()
-                    const grip = e.currentTarget
-                    void change(() => movePart(db, part.id, by)).then(() => grip.focus())
+                    const r = e.currentTarget.getBoundingClientRect()
+                    setDropAt(e.clientY < r.top + r.height / 2 ? i : i + 1)
                   }}
                 >
-                  <svg viewBox="0 0 10 14" width="10" height="14" aria-hidden="true">
-                    {[2, 7, 12].flatMap((y) => [2, 8].map((x) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.3" fill="currentColor" />))}
-                  </svg>
-                </button>
-                <input
-                  className="day-name"
-                  aria-label={`Name part ${i + 1}`}
-                  value={drafts[part.id] ?? part.label}
-                  placeholder={scenes.get(part.id)?.[0] ? `${scenes.get(part.id)?.[0].label}?` : `Part ${i + 1}`}
-                  onChange={(e) => setDrafts((d) => ({ ...d, [part.id]: e.target.value }))}
-                  onBlur={() => saveLabel(part)}
-                  onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-                />
-                <button
-                  type="button"
-                  className="link day-count"
-                  title="Select every photo in this part"
-                  onClick={(e) => {
-                    setAnchor(part.photoIds[0])
-                    setSelected(new Set([...(e.metaKey || e.ctrlKey || selected.size ? selected : []), ...part.photoIds]))
-                  }}
-                >
-                  {part.photoIds.length} {part.photoIds.length === 1 ? 'photo' : 'photos'}
-                </button>
-                <label className="day-include">
-                  <input type="checkbox" checked={!part.skipped} onChange={(e) => void change(() => setPartSkipped(db, part.id, !e.target.checked))} />
-                  In album
-                </label>
-                <span className="day-more">
-                  <Dropdown
-                    variant="chip"
-                    label={`More for ${name(part, i)}`}
-                    trigger="⋯"
-                    width={200}
-                    options={[
-                      ...(i > 0 ? [{ id: 'earlier', name: 'Move earlier' }] : []),
-                      ...(i < parts.length - 1 ? [{ id: 'later', name: 'Move later' }] : []),
-                      ...(i > 0 ? [{ id: 'join', name: 'Join with part above' }] : []),
-                    ]}
-                    onPick={(action) => {
-                      if (action === 'earlier') void change(() => movePart(db, part.id, -1))
-                      if (action === 'later') void change(() => movePart(db, part.id, 1))
-                      if (action === 'join') void change(() => mergeWithNext(db, parts[i - 1].id))
+                  <button
+                    type="button"
+                    className="day-outline-jump"
+                    aria-label={`${name(part, i)}, ${part.photoIds.length} photos. Up and down arrow keys with Alt move it.`}
+                    onClick={() => jumpTo(part.id)}
+                    onKeyDown={(e) => {
+                      const by = e.altKey && e.key === 'ArrowUp' ? -1 : e.altKey && e.key === 'ArrowDown' ? 1 : 0
+                      if (!by || i + by < 0 || i + by >= parts.length) return
+                      e.preventDefault()
+                      const item = e.currentTarget
+                      void change(() => movePart(db, part.id, by)).then(() => item.focus())
                     }}
+                  >
+                    <span className="day-outline-cover">{part.photoIds[0] && thumb(part.photoIds[0]) && <img src={thumb(part.photoIds[0])} alt="" draggable={false} />}</span>
+                    <span className="day-outline-name">{name(part, i)}</span>
+                    <span className="day-outline-count">{part.photoIds.length}</span>
+                  </button>
+                  <input
+                    type="checkbox"
+                    className="day-outline-include"
+                    aria-label={`Use ${name(part, i)} in the album`}
+                    title="In album"
+                    checked={!part.skipped}
+                    onChange={(e) => void change(() => setPartSkipped(db, part.id, !e.target.checked))}
                   />
-                </span>
-              </header>
-              <ul className="day-grid">{part.photoIds.map(tile)}</ul>
-            </section>
-          ))}
+                </li>
+              ))}
+            </ol>
+            <p className="hint day-outline-hint">
+              {carrying ? 'Drop between photos to place them there, or on a part to add them at its end.' : 'Drag parts to reorder. Hold a photo, or drag selected ones, to move it between photos or onto a part.'}
+            </p>
+          </nav>
+          <div className={['day-timeline', gesture?.kind === 'sweep' && gesture.active && 'sweeping', carrying && 'carrying'].filter(Boolean).join(' ')}>
+            {parts.map((part, i) => (
+              <section
+                key={part.id}
+                id={`part-${part.id}`}
+                data-part={part.id}
+                className={['day-part', part.skipped && 'skipped', carrying && carryOver === part.id && 'carry-target'].filter(Boolean).join(' ')}
+                aria-label={name(part, i)}
+              >
+                <header className="day-head">
+                  <input
+                    className="day-name"
+                    aria-label={`Name part ${i + 1}`}
+                    value={drafts[part.id] ?? part.label}
+                    placeholder={scenes.get(part.id)?.[0] ? `${scenes.get(part.id)?.[0].label}?` : `Part ${i + 1}`}
+                    onChange={(e) => setDrafts((d) => ({ ...d, [part.id]: e.target.value }))}
+                    onBlur={() => saveLabel(part)}
+                    onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+                  />
+                  <button
+                    type="button"
+                    className="link day-count"
+                    title="Select every photo in this part"
+                    onClick={(e) => {
+                      setAnchor(part.photoIds[0])
+                      setSelected(new Set([...(e.metaKey || e.ctrlKey || selected.size ? selected : []), ...part.photoIds]))
+                    }}
+                  >
+                    Select {part.photoIds.length}
+                  </button>
+                  {part.skipped && <span className="hint">Not in album</span>}
+                  {i > 0 && (
+                    <button type="button" className="link day-join" onClick={() => void change(() => mergeWithNext(db, parts[i - 1].id))}>
+                      Join with part above
+                    </button>
+                  )}
+                </header>
+                <ul className="day-grid">{part.photoIds.map(tile)}</ul>
+              </section>
+            ))}
+          </div>
         </div>
       )}
       {carrying && (
         <div className="day-carry" style={{ left: pointerAt.x + 14, top: pointerAt.y + 14 }}>
-          {carryOver ? `Move ${selected.size} to ${name(parts.find((p) => p.id === carryOver) ?? parts[0], parts.findIndex((p) => p.id === carryOver))}` : `Move ${selected.size} photos`}
+          Move {selected.size === 1 ? 'photo' : `${selected.size} photos`}
+          {carryOver && ` to ${name(parts.find((p) => p.id === carryOver) ?? parts[0], parts.findIndex((p) => p.id === carryOver))}`}
         </div>
       )}
       {chosen.length > 0 && (

@@ -318,31 +318,6 @@
   background: #e2e2e7;
 }
 
-.toggle-group {
-  display: inline-flex;
-  padding: 2px;
-  border-radius: 9px;
-  background: var(--fill);
-}
-
-.toggle-group button,
-.toggle-group button:hover {
-  min-height: 26px;
-  padding: 0 12px;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--label);
-  font-size: 13px;
-  transform: none;
-}
-
-.toggle-group button.is-on {
-  background: var(--bg);
-  box-shadow:
-    0 0 0 0.5px rgba(0, 0, 0, 0.06),
-    0 2px 6px rgba(0, 0, 0, 0.1);
-}
-
 .album-actions-end {
   display: flex;
   gap: 8px;

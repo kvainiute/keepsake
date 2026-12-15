@@ -7,7 +7,7 @@ import { groupDay, MAX_PARTS, placeInDay, type Visual } from './parts.ts'
 
 // The label is the user's own text and never leaves the browser; the assistant only sees part numbers.
 export type PartRecord = { id: string; position: number; label: string; skipped: boolean }
-type PhotoPartRecord = { photoId: string; partId: string }
+type PhotoPartRecord = { photoId: string; partId: string; order?: number }
 
 export type DayPart = PartRecord & { photoIds: string[] }
 export type Day = { parts: DayPart[]; timed: boolean }
@@ -67,14 +67,17 @@ async function readAll(db: IDBDatabase) {
   return { parts: parts.sort((a, b) => a.position - b.position), assigned, timed: timed ?? false }
 }
 
-// Within a part: camera time first, then photos without one in library order.
-function orderWithinPart(ids: string[], photos: Map<string, PhotoRecord>): string[] {
+// Within a part: the order the user set, then camera time, then photos without one in library order.
+function orderWithinPart(ids: string[], photos: Map<string, PhotoRecord>, orderOf: Map<string, number>): string[] {
   const num = (id: string) => Number(id.replace(/\D/g, ''))
   const time = (id: string) => {
     const p = photos.get(id)
     return p ? cameraTime(p) : null
   }
   return [...ids].sort((a, b) => {
+    const oa = orderOf.get(a)
+    const ob = orderOf.get(b)
+    if (oa !== undefined || ob !== undefined) return (oa ?? Infinity) - (ob ?? Infinity) || num(a) - num(b)
     const ta = time(a)
     const tb = time(b)
     if (ta !== null && tb !== null) return ta - tb || num(a) - num(b)
@@ -88,12 +91,14 @@ export async function loadDay(db: IDBDatabase): Promise<Day> {
   const [{ parts, assigned, timed }, photos] = await Promise.all([readAll(db), listPhotos(db)])
   const byId = new Map(photos.map((p) => [p.id, p]))
   const members = new Map<string, string[]>()
+  const orderOf = new Map<string, number>()
   for (const a of assigned) {
     if (byId.has(a.photoId)) members.set(a.partId, [...(members.get(a.partId) ?? []), a.photoId])
+    if (a.order !== undefined) orderOf.set(a.photoId, a.order)
   }
   return {
     parts: parts
-      .map((p) => ({ ...p, photoIds: orderWithinPart(members.get(p.id) ?? [], byId) }))
+      .map((p) => ({ ...p, photoIds: orderWithinPart(members.get(p.id) ?? [], byId, orderOf) }))
       .filter((p) => p.photoIds.length > 0),
     timed,
   }
@@ -239,6 +244,25 @@ export async function movePhotosToPart(db: IDBDatabase, photoIds: string[], part
   const day = await loadDay(db)
   if (!day.parts.some((p) => p.id === partId)) return
   await reassign(db, day, new Map(photoIds.map((id) => [id, partId])))
+}
+
+// Puts the photos, in their day order, into the part right before `beforeId` (or at its end) and
+// fixes the order of every photo in that part.
+export async function placePhotos(db: IDBDatabase, photoIds: string[], partId: string, beforeId: string | null): Promise<void> {
+  const day = await loadDay(db)
+  const target = day.parts.find((p) => p.id === partId)
+  if (!target) return
+  const moving = new Set(photoIds)
+  const inOrder = day.parts.flatMap((p) => p.photoIds).filter((id) => moving.has(id))
+  const rest = target.photoIds.filter((id) => !moving.has(id))
+  const at = beforeId && !moving.has(beforeId) ? rest.indexOf(beforeId) : -1
+  const ordered = at < 0 ? [...rest, ...inOrder] : [...rest.slice(0, at), ...inOrder, ...rest.slice(at)]
+  const tx = db.transaction(['dayParts', 'photoParts'], 'readwrite')
+  ordered.forEach((photoId, order) => tx.objectStore('photoParts').put({ photoId, partId, order } satisfies PhotoPartRecord))
+  for (const part of day.parts) {
+    if (part.id !== partId && part.photoIds.every((id) => moving.has(id))) tx.objectStore('dayParts').delete(part.id)
+  }
+  await done(tx)
 }
 
 export const movePhotoToPart = (db: IDBDatabase, photoId: string, partId: string) => movePhotosToPart(db, [photoId], partId)

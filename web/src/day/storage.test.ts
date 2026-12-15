@@ -7,6 +7,7 @@ import {
   movePart,
   movePartTo,
   movePhotosToPart,
+  placePhotos,
   movePhotoToPart,
   newPartFrom,
   refreshDay,
@@ -90,6 +91,24 @@ describe('parts of the day', () => {
     expect((await loadDay(db)).parts.map((p) => p.id)).toEqual([c.id, b.id, a.id])
     await movePartTo(db, b.id, 1)
     expect((await loadDay(db)).parts.map((p) => p.id)).toEqual([c.id, b.id, a.id])
+    db.close()
+  })
+
+  it('reorders photos within a part and places photos from another part', async () => {
+    const db = await wedding()
+    const [a, b] = (await refreshDay(db)).parts
+    const [first, second, third] = a.photoIds
+    await placePhotos(db, [third], a.id, first)
+    let day = await loadDay(db)
+    expect(day.parts[0].photoIds.slice(0, 3)).toEqual([third, first, second])
+
+    await placePhotos(db, [b.photoIds[0]], a.id, second)
+    day = await loadDay(db)
+    expect(day.parts[0].photoIds.slice(0, 4)).toEqual([third, first, b.photoIds[0], second])
+    expect(day.parts[1].photoIds).not.toContain(b.photoIds[0])
+
+    await placePhotos(db, [first], a.id, null)
+    expect((await loadDay(db)).parts[0].photoIds.at(-1)).toBe(first)
     db.close()
   })
 

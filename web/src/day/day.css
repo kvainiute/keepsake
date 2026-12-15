@@ -2,19 +2,204 @@
   min-width: 0;
 }
 
-.day-timeline {
+.day-layout {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.day-outline {
+  position: sticky;
+  top: 12px;
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 10px;
+  flex-direction: column;
+  max-height: calc(100vh - 24px);
+  border: 1px solid var(--separator);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.day-outline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--label-2);
+}
+
+.day-outline-head .link {
+  font-size: 12px;
+}
+
+.day-outline ol {
+  list-style: none;
+  margin: 0;
+  padding: 0 6px 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.day-outline-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 8px;
+  cursor: grab;
+}
+
+.day-outline-item.active {
+  background: var(--fill);
+}
+
+.day-outline-item.skipped .day-outline-name {
+  color: var(--label-2);
+  text-decoration: line-through;
+}
+
+.day-outline-item.moving {
+  opacity: 0.4;
+}
+
+.day-outline-item.carry-target {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.day-outline-item.drop-before::before,
+.day-outline-item.drop-after::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.day-outline-item.drop-before::before {
+  top: -2px;
+}
+
+.day-outline-item.drop-after::after {
+  bottom: -2px;
+}
+
+button.day-outline-jump,
+button.day-outline-jump:hover {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--label);
+  font: 500 13px/1.2 var(--font);
+  text-align: left;
+  transform: none;
+  cursor: inherit;
+}
+
+button.day-outline-jump:hover {
+  background: var(--fill);
+}
+
+.day-outline-cover {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--fill);
+}
+
+.day-outline-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.day-outline-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.day-outline-count {
+  color: var(--label-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.day-outline-include {
+  flex-shrink: 0;
+  margin: 0 6px 0 2px;
+}
+
+.day-outline-hint {
+  margin: 0;
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--separator);
+  font-size: 12px;
+}
+
+.day-size {
+  margin-left: auto;
+}
+
+.day-timeline {
+  display: grid;
+  gap: 14px;
 }
 
 .day-part {
-  flex: 1 1 auto;
-  min-width: 0;
-  max-width: 100%;
+  scroll-margin-top: 12px;
   border: 1px solid var(--separator);
   border-radius: 10px;
+}
+
+.day-join {
+  margin-left: auto;
+  font-size: 13px;
+}
+
+.day-grid li.insert-before::before,
+.day-grid li.insert-after::after {
+  content: '';
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  z-index: 2;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.day-grid li.insert-before::before {
+  left: -5px;
+}
+
+.day-grid li.insert-after::after {
+  right: -5px;
+}
+
+@media (max-width: 860px) {
+  .day-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .day-outline {
+    position: static;
+    max-height: 260px;
+  }
 }
 
 .day-part.skipped .day-grid {
@@ -81,16 +266,12 @@
   -webkit-user-select: none;
 }
 
-.day-more {
-  margin-left: auto;
-}
-
 .day-grid {
   list-style: none;
   margin: 0;
   padding: 8px 12px 12px;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(104px, 112px));
+  grid-template-columns: repeat(auto-fill, minmax(var(--tile, 104px), 1fr));
   gap: 6px;
 }
 
@@ -101,10 +282,6 @@
 .day-part.carry-target {
   background: var(--accent-soft);
   box-shadow: inset 0 0 0 2px var(--accent);
-}
-
-.day-timeline.carrying .day-part {
-  transition: background 0.1s;
 }
 
 .day-carry {
@@ -230,50 +407,3 @@ button.day-check:hover {
   border-radius: 8px;
 }
 
-button.day-grip,
-button.day-grip:hover {
-  min-height: 24px;
-  width: 20px;
-  padding: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--label-2);
-  cursor: grab;
-  transform: none;
-}
-
-button.day-grip:hover {
-  background: var(--fill);
-  color: var(--label);
-}
-
-.day-timeline.reordering .day-grid {
-  display: none;
-}
-
-.day-timeline.reordering .day-head {
-  position: static;
-}
-
-.day-part.moving .day-head {
-  opacity: 0.4;
-}
-
-.day-timeline.reordering .day-part {
-  flex-basis: auto !important;
-  flex-grow: 0;
-}
-
-.day-part.drop-before {
-  box-shadow: -4px 0 0 var(--accent);
-}
-
-.day-part.drop-after {
-  box-shadow: 4px 0 0 var(--accent);
-}
-
-.day-add-to {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
