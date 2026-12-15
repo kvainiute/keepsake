@@ -70,5 +70,10 @@ def submit(*spreads: tuple[str, list[str]], call_id: str = "toolu_s") -> dict[st
 def photos_result(call_id: str = "toolu_1", ids: tuple[str, ...] = ("photo_1", "photo_2", "photo_3")) -> dict:
     return {
         "tool_call_id": call_id,
-        "content": {"photos": [{"id": i, "person_ids": ["P3"], "scenes": ["ceremony"]} for i in ids]},
+        "content": {
+            "total": len(ids),
+            "photos": [
+                {"id": i, "order": n, "person_ids": ["P3"], "scenes": ["ceremony"]} for n, i in enumerate(ids)
+            ],
+        },
     }

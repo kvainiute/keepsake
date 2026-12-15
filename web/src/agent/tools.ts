@@ -4,7 +4,7 @@ import { takenAtMs } from '../appearance/time.ts'
 import { listPeople } from '../faces/storage.ts'
 import { getThumb, listPhotos, request } from '../library/storage.ts'
 import type { EmbedTexts } from '../search/clip.ts'
-import { runSearchPhotosTool, sceneSummary, searchPhotos, ToolInputError } from '../search/search.ts'
+import { runSearchPhotosTool, sceneSummary, ToolInputError } from '../search/search.ts'
 import type { LibrarySummary, PhotoQualityResult, SearchPhotosResult, ToolCall, ToolResultContent } from './client.ts'
 
 const MAX_QUALITY_IDS = 100
@@ -112,32 +112,11 @@ export async function runPhotoQualityTool(
 
 export class ToolNotFound extends Error {}
 
-// Without the search model there are no scene labels, so a scene filter can't be answered.
-async function searchWithoutScenes(db: IDBDatabase, input: Record<string, unknown>): Promise<SearchPhotosResult> {
-  if (input.scene !== '') throw new ToolInputError('scene')
-  const personIds = input.person_ids
-  const limit = input.limit
-  if (!Array.isArray(personIds) || personIds.some((p) => typeof p !== 'string' || !/^P\d{1,6}$/.test(p))) {
-    throw new ToolInputError('person_ids')
-  }
-  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1) throw new ToolInputError('limit')
-  const hits = await searchPhotos(db, null, '', { personIds: personIds as string[], limit: Math.min(limit, 200) })
-  return {
-    photos: hits.map((h) => ({
-      id: h.id as `photo_${number}`,
-      person_ids: h.personIds.slice(0, 50) as `P${number}`[],
-      scenes: [],
-    })),
-  }
-}
-
 export function browserTools(db: IDBDatabase, embedTexts: EmbedTexts | null) {
   const run = (call: ToolCall): Promise<SearchPhotosResult | PhotoQualityResult> => {
     switch (call.name) {
       case 'search_photos':
-        return embedTexts
-          ? (runSearchPhotosTool(db, embedTexts, call.input) as Promise<SearchPhotosResult>)
-          : searchWithoutScenes(db, call.input)
+        return runSearchPhotosTool(db, embedTexts, call.input) as Promise<SearchPhotosResult>
       case 'get_photo_quality':
         return runPhotoQualityTool(db, call.input)
       default:

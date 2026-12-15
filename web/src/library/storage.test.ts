@@ -15,6 +15,7 @@ function photo(contentHash: string, takenAt: string): ProcessedPhoto {
   return {
     contentHash,
     takenAt,
+    timeSource: 'camera',
     width: 4000,
     height: 3000,
     thumb: new Uint8Array([0xff, 0xd8, contentHash.charCodeAt(0), 0xff, 0xd9]).buffer,
@@ -58,6 +59,30 @@ describe('library storage', () => {
     await addPhoto(db, photo('a', '2024-06-01T10:00:00'))
     expect(await addPhoto(db, photo('a', '2024-06-01T10:00:00'))).toEqual({ id: 'photo_1', added: false })
     expect(await listPhotos(db)).toHaveLength(1)
+    db.close()
+  })
+
+  it('fills in where the time came from when a photo imported before that is added again', async () => {
+    const db = await openLibrary(dbName)
+    await addPhoto(db, photo('a', '2024-06-01T10:00:00'))
+    await addPhoto(db, photo('b', '2024-06-01T11:00:00'))
+    const tx = db.transaction('photos', 'readwrite')
+    const legacy = (await new Promise((resolve) => {
+      const req = tx.objectStore('photos').get('photo_1')
+      req.onsuccess = () => resolve(req.result)
+    })) as Record<string, unknown>
+    delete legacy.timeSource
+    tx.objectStore('photos').put(legacy)
+    await new Promise((resolve) => (tx.oncomplete = resolve))
+
+    await addPhoto(db, { ...photo('a', '2024-06-01T10:00:00'), timeSource: 'file', takenAt: '2025-01-01T00:00:00' })
+    await addPhoto(db, { ...photo('b', '2024-06-01T11:00:00'), timeSource: 'file', takenAt: '2025-01-01T00:00:00' })
+
+    const listed = await listPhotos(db)
+    expect(listed.map((p) => [p.id, p.timeSource, p.takenAt])).toEqual([
+      ['photo_2', 'camera', '2024-06-01T11:00:00'],
+      ['photo_1', 'file', '2025-01-01T00:00:00'],
+    ])
     db.close()
   })
 

@@ -20,7 +20,8 @@ export interface LibrarySummary {
 }
 
 export interface SearchPhotosResult {
-  photos: { id: PhotoId; person_ids: PersonId[]; scenes: SceneLabel[] }[]
+  total: number
+  photos: { id: PhotoId; order?: number; person_ids: PersonId[]; scenes: SceneLabel[] }[]
 }
 
 export interface PhotoQualityResult {

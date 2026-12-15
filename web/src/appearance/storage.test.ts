@@ -46,6 +46,7 @@ async function library(takenAt: string[]) {
     await addPhoto(db, {
       contentHash: `${dbName}-${i}`,
       takenAt: t,
+      timeSource: 'camera',
       width: 1024,
       height: 768,
       thumb: new Uint8Array([i]).buffer,

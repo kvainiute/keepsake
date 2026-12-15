@@ -11,6 +11,8 @@ export type ProcessedPhoto = {
   width: number
   height: number
   takenAt: string
+  // 'file' means no EXIF date, so takenAt is the file's modified time (often when it was downloaded).
+  timeSource: 'camera' | 'file'
   thumb: ArrayBuffer
   thumbWidth: number
   thumbHeight: number
@@ -66,6 +68,7 @@ export async function processPhoto<I extends DecodedImage>(file: File, codec: Co
       width,
       height,
       takenAt,
+      timeSource: header.takenAt ? 'camera' : 'file',
       thumb: thumb.buffer,
       thumbWidth: size.width,
       thumbHeight: size.height,

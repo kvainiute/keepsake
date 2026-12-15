@@ -10,6 +10,8 @@ export type PhotoRecord = {
   width: number
   height: number
   takenAt: string
+  // Missing on photos imported before it was recorded; adding them again fills it in.
+  timeSource?: 'camera' | 'file'
   thumbWidth: number
   thumbHeight: number
   addedAt: number
@@ -83,6 +85,9 @@ export async function addPhoto(db: IDBDatabase, photo: ProcessedPhoto): Promise<
   const hashes = tx.objectStore('hashes')
   const existing = await request<string | undefined>(hashes.get(dedupHash))
   if (existing) {
+    const photos = tx.objectStore('photos')
+    const record = await request<PhotoRecord | undefined>(photos.get(existing))
+    if (record && !record.timeSource) photos.put({ ...record, takenAt: rest.takenAt, timeSource: rest.timeSource })
     await done(tx)
     return { id: existing, added: false }
   }

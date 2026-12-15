@@ -314,6 +314,8 @@ def test_library_summary_that_is_not_pseudonymous_is_rejected(https_client, monk
         ({"photos": [{"id": "photo_1"}], "faces": [{"embedding": [0.1] * 128}]}, False),
         ({"error": "could not read IMG_0001.JPG"}, True),
         ({"photos": [{"id": "photo_1", "sharpness": 0.9}]}, True),
+        ({"photos": [{"id": "photo_1", "order": 0}]}, False),
+        ({"total": 1, "photos": [{"id": "photo_1", "order": "2026-06-14T15:02"}]}, False),
     ],
 )
 def test_tool_result_that_is_not_pseudonymous_is_rejected(https_client, monkeypatch, model, content):

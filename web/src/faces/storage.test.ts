@@ -53,6 +53,7 @@ async function libraryWithPhotos(count: number) {
     await addPhoto(db, {
       contentHash: `hash-${i}`,
       takenAt: `2024-06-0${i + 1}T10:00:00`,
+      timeSource: 'camera',
       width: 4000,
       height: 3000,
       thumb: new Uint8Array([0xff, 0xd8, i, 0xff, 0xd9]).buffer,
@@ -180,6 +181,7 @@ describe('face storage', () => {
     const { id } = await addPhoto(db, {
       contentHash: 'again',
       takenAt: '2024-07-01T10:00:00',
+      timeSource: 'camera',
       width: 1,
       height: 1,
       thumb: new Uint8Array([1]).buffer,

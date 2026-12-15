@@ -184,6 +184,22 @@ def test_unhandled_error_logs_nothing_personal(https_client, outbox, monkeypatch
     assert CANARY_EMAIL not in captured.out + captured.err
 
 
+def test_unhandled_database_error_keeps_only_sqlstate_and_schema_names():
+    from sqlalchemy.exc import ProgrammingError
+
+    from server.main import _error_code
+
+    class Orig(Exception):
+        sqlstate = "42703"
+
+    missing = ProgrammingError("INSERT", {}, Orig('column "step_count" of relation "agent_runs" is missing'))
+    assert _error_code(missing) == "ProgrammingError:42703:step_count:agent_runs"
+
+    leaky = ProgrammingError("SELECT", {}, Orig(f'bad "{CANARY_EMAIL}" near "users" and "Zzcanary"'))
+    assert _error_code(leaky) == "ProgrammingError:42703:users"
+    assert _error_code(RuntimeError(CANARY_EMAIL)) == "RuntimeError"
+
+
 AGENT_CANARY_NAME = "Zzcanaryjane"
 AGENT_CANARY_FILE = "ZZ_CANARY_IMG_0001.jpg"
 

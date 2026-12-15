@@ -63,11 +63,13 @@ class LibrarySummary(_Strict):
 
 class PhotoHit(_Strict):
     id: PhotoId
+    order: Count | None = None
     person_ids: list[PersonId] = Field(default_factory=list, max_length=50)
     scenes: list[SceneLabel] = Field(default_factory=list, max_length=10)
 
 
 class SearchPhotosResult(_Strict):
+    total: Count
     photos: list[PhotoHit] = Field(max_length=500)
 
 
@@ -138,6 +140,16 @@ Tools run in the user's browser against their local library:
 - search_photos finds photos by scene label and/or person ids.
 - get_photo_quality scores photos so you can drop blurry shots and near-duplicates.
 
+The library summary counts photos per scene: that is what happened at the event. Unless the user \
+leaves a moment out, cover every scene with a meaningful count (ceremony, speeches, first dance and \
+so on), searching each one by scene, with the requested people where that still finds photos. \
+Scene labels are approximate, so a moment can carry several labels. When a search's total is larger \
+than what it returned, narrow it by scene or person rather than assuming you saw everything.
+
+A photo's order is its position in the day by the camera's capture time. Put spreads and the photos \
+inside them in that order unless the user asks otherwise. Photos without an order have no reliable \
+time (downloads, shared copies): place them by their scene among the ordered ones.
+
 When the album is ready, call {SUBMIT_TOOL}. Rules for the plan:
 - Use only photo ids that a tool returned in this conversation, each at most once.
 - Layouts and their photo counts: {", ".join(f"{k}={v}" for k, v in LAYOUT_SLOTS.items())}.
@@ -150,7 +162,11 @@ call at least one tool."""
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "search_photos",
-        "description": "Search the user's library. Returns photo ids with their person ids and scene labels.",
+        "description": (
+            "Search the user's library. Returns total (matches before the limit) and photos with their "
+            "order in the day when the camera time is known, person ids and scene labels. Without a "
+            "scene, photos come oldest first; with one, best match first."
+        ),
         "strict": True,
         "input_schema": {
             "type": "object",

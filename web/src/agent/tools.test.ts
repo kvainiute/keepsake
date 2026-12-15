@@ -11,12 +11,13 @@ beforeEach(() => {
   dbName = `test-agent-tools-${++n}`
 })
 
-async function library(count: number) {
+async function library(count: number, seconds = (i: number) => i, source: (i: number) => 'camera' | 'file' = () => 'camera') {
   const db = await openLibrary(dbName)
   for (let i = 0; i < count; i++) {
     await addPhoto(db, {
       contentHash: `hash-${i}`,
-      takenAt: `2024-06-01T10:00:${String(i).padStart(2, '0')}`,
+      takenAt: `2024-06-01T10:00:${String(seconds(i)).padStart(2, '0')}`,
+      timeSource: source(i),
       width: 4000,
       height: 3000,
       thumb: new Uint8Array([0xff, 0xd8, i, 0xff, 0xd9]).buffer,
@@ -115,7 +116,33 @@ describe('search_photos without the search model', () => {
     await addPeople(db, [{ id: 'P1', name: 'Grandma' }], [['photo_2', 'P1', 'confirmed']])
     const run = browserTools(db, null)
     expect(await run(call('search_photos', { scene: '', person_ids: ['P1'], limit: 10 }))).toEqual({
-      photos: [{ id: 'photo_2', person_ids: ['P1'], scenes: [] }],
+      total: 1,
+      photos: [{ id: 'photo_2', order: 1, person_ids: ['P1'], scenes: [] }],
+    })
+  })
+
+  it('gives no order to photos whose time is only the file date', async () => {
+    const db = await library(3, (i) => i, (i) => (i === 0 ? 'file' : 'camera'))
+    const run = browserTools(db, null)
+    expect(await run(call('search_photos', { scene: '', person_ids: [], limit: 10 }))).toEqual({
+      total: 3,
+      photos: [
+        { id: 'photo_1', person_ids: [], scenes: [] },
+        { id: 'photo_2', order: 0, person_ids: [], scenes: [] },
+        { id: 'photo_3', order: 1, person_ids: [], scenes: [] },
+      ],
+    })
+  })
+
+  it('orders by capture time, not import order, and reports matches past the limit', async () => {
+    const db = await library(3, (i) => 30 - i * 10)
+    const run = browserTools(db, null)
+    expect(await run(call('search_photos', { scene: '', person_ids: [], limit: 2 }))).toEqual({
+      total: 3,
+      photos: [
+        { id: 'photo_3', order: 0, person_ids: [], scenes: [] },
+        { id: 'photo_2', order: 1, person_ids: [], scenes: [] },
+      ],
     })
   })
 
@@ -160,14 +187,14 @@ describe('runAgent', () => {
     const seen: StepResponse[] = []
     const runTool = async (c: ToolCall) => {
       if (c.name === 'get_photo_quality') throw new Error('decode failed')
-      return { photos: [{ id: 'photo_1' as const, person_ids: [], scenes: [] }] }
+      return { total: 1, photos: [{ id: 'photo_1' as const, order: 0, person_ids: [], scenes: [] }] }
     }
     const final = await runAgent({ instruction: 'an album for P1', library_summary: { photos: 1, people: {}, scenes: {} } }, runTool, (s) => seen.push(s))
     expect(final.album_plan).toEqual(plan)
     expect(seen.map((s) => s.validation_errors)).toEqual([[], ['spreads.0: wrong count'], []])
     expect(sent[1]).toEqual({
       tool_results: [
-        { tool_call_id: 't1', content: { photos: [{ id: 'photo_1', person_ids: [], scenes: [] }] } },
+        { tool_call_id: 't1', content: { total: 1, photos: [{ id: 'photo_1', order: 0, person_ids: [], scenes: [] }] } },
         { tool_call_id: 't2', content: { error: 'tool_failed' }, is_error: true },
       ],
     })

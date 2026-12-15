@@ -11,6 +11,8 @@ export type SearchHit = { id: string; score: number | null; personIds: string[];
 
 type Index = {
   order: string[]
+  // Position by capture time, only for photos whose time came from the camera.
+  timeOrder: Map<string, number>
   vectors: Map<string, Float32Array>
   present: Map<string, Set<string>>
   shown: Map<string, string[]>
@@ -39,6 +41,7 @@ async function loadIndex(db: IDBDatabase, embedTexts: EmbedTexts | null): Promis
   const shown = new Map([...present].map(([id, ps]) => [id, [...ps].filter((p) => !hidden.has(p)).sort(byNumber)]))
   return {
     order: photos.map((p) => p.id),
+    timeOrder: new Map(photos.filter((p) => p.timeSource === 'camera').map((p, i) => [p.id, i])),
     vectors: new Map(embeddings.map((e) => [e.id, e.vector])),
     present,
     shown,
@@ -98,7 +101,10 @@ export async function sceneSummary(db: IDBDatabase, embedTexts: EmbedTexts): Pro
 // The agent's `search_photos` browser tool (server/routers/agent.py). Results carry ids and scene
 // labels only, within the server's limits.
 export type SearchPhotosInput = { scene: SceneLabel | ''; person_ids: string[]; limit: number }
-export type SearchPhotosResult = { photos: { id: string; person_ids: string[]; scenes: SceneLabel[] }[] }
+export type SearchPhotosResult = {
+  total: number
+  photos: { id: string; order?: number; person_ids: string[]; scenes: SceneLabel[] }[]
+}
 
 const MAX_TOOL_LIMIT = 200
 const MAX_PERSON_IDS = 50
@@ -115,15 +121,17 @@ export function parseSearchPhotosInput(input: Record<string, unknown>): SearchPh
   return { scene: scene as SceneLabel | '', person_ids: personIds as string[], limit: Math.min(limit, MAX_TOOL_LIMIT) }
 }
 
+// Without `embedTexts` (word search off) there are no scene labels, so a scene filter is bad input.
 export async function runSearchPhotosTool(
   db: IDBDatabase,
-  embedTexts: EmbedTexts,
+  embedTexts: EmbedTexts | null,
   input: Record<string, unknown>,
 ): Promise<SearchPhotosResult> {
   const { scene, person_ids: personIds, limit } = parseSearchPhotosInput(input)
-  const [index, scenes] = await Promise.all([loadIndex(db, embedTexts), sceneVectors(embedTexts)])
+  if (scene && !embedTexts) throw new ToolInputError('scene')
+  const [index, scenes] = await Promise.all([loadIndex(db, embedTexts), embedTexts ? sceneVectors(embedTexts) : null])
   let ids = index.order.filter((id) => withEveryone(index, id, personIds))
-  if (scene) {
+  if (scene && scenes) {
     const scored = ids.flatMap((id) => {
       const v = index.vectors.get(id)
       const match = v && sceneLabels(v, scenes).find((s) => s.label === scene)
@@ -132,9 +140,16 @@ export async function runSearchPhotosTool(
     ids = scored.sort((a, b) => b.p - a.p).map((s) => s.id)
   }
   return {
+    total: ids.length,
     photos: ids.slice(0, limit).map((id) => {
       const h = toHit(index, id, null)
-      return { id, person_ids: h.personIds.slice(0, MAX_PERSON_IDS), scenes: h.scenes }
+      const order = index.timeOrder.get(id)
+      return {
+        id,
+        ...(order === undefined ? {} : { order }),
+        person_ids: h.personIds.slice(0, MAX_PERSON_IDS),
+        scenes: h.scenes,
+      }
     }),
   }
 }

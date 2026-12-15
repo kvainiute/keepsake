@@ -13,6 +13,7 @@ describe('scanLibrary', () => {
       await addPhoto(db, {
         contentHash: hash,
         takenAt: `2024-06-01T10:00:0${hash.charCodeAt(0) - 97}`,
+        timeSource: 'camera',
         width: 10,
         height: 10,
         thumb: new Uint8Array([hash.charCodeAt(0)]).buffer,
@@ -88,6 +89,7 @@ describe('scanLibrary', () => {
       await addPhoto(db, {
         contentHash: hash,
         takenAt: '2024-06-01T10:00:00',
+        timeSource: 'camera',
         width: 10,
         height: 10,
         thumb: new Uint8Array([hash.charCodeAt(0)]).buffer,
@@ -118,6 +120,7 @@ describe('scanLibrary', () => {
     await addPhoto(db, {
       contentHash: 'a',
       takenAt: '2024-06-01T10:00:00',
+      timeSource: 'camera',
       width: 4000,
       height: 3000,
       thumb: new Uint8Array([1]).buffer,

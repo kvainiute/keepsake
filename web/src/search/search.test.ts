@@ -44,6 +44,7 @@ async function library(count: number) {
     await addPhoto(db, {
       contentHash: `hash-${i}`,
       takenAt: `2024-06-${String(i + 1).padStart(2, '0')}T10:00:00`,
+      timeSource: 'camera',
       width: 4000,
       height: 3000,
       thumb: new Uint8Array([0xff, 0xd8, i, 0xff, 0xd9]).buffer,
@@ -187,22 +188,20 @@ describe('searchPhotos', () => {
   it('answers the agent tool with ids and known scene labels only', async () => {
     const db = await wedding()
     const result = await runSearchPhotosTool(db, fakeEmbedTexts(), { scene: 'dancing', person_ids: ['P3'], limit: 10 })
-    expect(result).toEqual({
-      photos: [
-        { id: expect.stringMatching(/^photo_[23]$/), person_ids: expect.any(Array), scenes: expect.arrayContaining(['dancing']) },
-        { id: expect.stringMatching(/^photo_[23]$/), person_ids: expect.any(Array), scenes: expect.arrayContaining(['dancing']) },
-      ],
-    })
+    const hit = { id: expect.stringMatching(/^photo_[23]$/), order: expect.any(Number), person_ids: expect.any(Array), scenes: expect.arrayContaining(['dancing']) }
+    expect(result).toEqual({ total: 2, photos: [hit, hit] })
     const json = JSON.stringify(result)
     expect(json).not.toContain('P9')
     expect(json).not.toMatch(/anna|example/i)
     for (const photo of result.photos) {
-      expect(Object.keys(photo).sort()).toEqual(['id', 'person_ids', 'scenes'])
+      expect(Object.keys(photo).sort()).toEqual(['id', 'order', 'person_ids', 'scenes'])
       for (const s of photo.scenes) expect(SCENE_LABELS).toContain(s)
     }
 
     const any = await runSearchPhotosTool(db, fakeEmbedTexts(), { scene: '', person_ids: [], limit: 2 })
     expect(any.photos.map((p) => p.id)).toEqual(['photo_1', 'photo_2'])
+    expect(any.photos.map((p) => p.order)).toEqual([0, 1])
+    expect(any.total).toBeGreaterThan(2)
   })
 
   it('rejects tool input outside the contract', async () => {
