@@ -17,10 +17,12 @@ export interface LibrarySummary {
   photos: number
   people: Partial<Record<PersonId, number>>
   scenes: Partial<Record<SceneLabel, number>>
+  parts: { part: number; photos: number; scenes: Partial<Record<SceneLabel, number>> }[]
 }
 
 export interface SearchPhotosResult {
-  photos: { id: PhotoId; person_ids: PersonId[]; scenes: SceneLabel[] }[]
+  total: number
+  photos: { id: PhotoId; part?: number; order?: number; person_ids: PersonId[]; scenes: SceneLabel[] }[]
 }
 
 export interface PhotoQualityResult {
@@ -45,10 +47,14 @@ export interface ToolResult {
   is_error?: boolean
 }
 
-export type Layout = 'full' | 'pair' | 'trio' | 'grid'
-
 export interface AlbumPlan {
-  spreads: { layout: Layout; photo_ids: string[] }[]
+  pages: { photo_ids: string[] }[]
+}
+
+// The user's physical album as counts only: its pages and how many prints fit on one.
+export interface AlbumSpec {
+  pages: number
+  photos_per_page: number
 }
 
 export interface StepResponse {
@@ -62,6 +68,7 @@ export interface StepResponse {
 export interface StartRunRequest {
   instruction: string
   library_summary: LibrarySummary
+  album: AlbumSpec
 }
 
 // The server treats any capital letter outside an id as a name that slipped through.
@@ -72,14 +79,18 @@ export function normaliseInstruction(textWithIds: string): string {
     .join('')
 }
 
+// `resume` is set when a step failed after its tools ran: posting the same results again retries it.
 export class AgentError extends Error {
   readonly status: number
+  resume: Resume | null = null
 
   constructor(status: number) {
     super(`agent request failed (${status})`)
     this.status = status
   }
 }
+
+export type Resume = { runId: string; toolResults: ToolResult[] }
 
 async function post(path: string, body: unknown): Promise<StepResponse> {
   const res = await fetch(path, {
@@ -102,21 +113,34 @@ export function nextStep(runId: string, toolResults: ToolResult[]): Promise<Step
   return post(`/api/agent/runs/${encodeURIComponent(runId)}/steps`, { tool_results: toolResults })
 }
 
-export type ToolRunner = (call: ToolCall) => Promise<SearchPhotosResult | PhotoQualityResult>
+// Tools report bad input or missing photos as an error result; anything thrown becomes tool_failed.
+export type ToolRunner = (call: ToolCall) => Promise<ToolResultContent>
 
-export async function runAgent(request: StartRunRequest, runTool: ToolRunner): Promise<StepResponse> {
-  let step = await startRun(request)
+export async function runAgent(
+  start: StartRunRequest | Resume,
+  runTool: ToolRunner,
+  onStep?: (step: StepResponse) => void,
+): Promise<StepResponse> {
+  let step = 'runId' in start ? await nextStep(start.runId, start.toolResults) : await startRun(start)
+  onStep?.(step)
   while (step.status === 'needs_tools') {
-    const results = await Promise.all(
+    const toolResults = await Promise.all(
       step.tool_calls.map(async (call): Promise<ToolResult> => {
         try {
-          return { tool_call_id: call.id, content: await runTool(call) }
+          const content = await runTool(call)
+          return 'error' in content ? { tool_call_id: call.id, content, is_error: true } : { tool_call_id: call.id, content }
         } catch {
           return { tool_call_id: call.id, content: { error: 'tool_failed' }, is_error: true }
         }
       }),
     )
-    step = await nextStep(step.run_id, results)
+    try {
+      step = await nextStep(step.run_id, toolResults)
+    } catch (err) {
+      if (err instanceof AgentError) err.resume = { runId: step.run_id, toolResults }
+      throw err
+    }
+    onStep?.(step)
   }
   return step
 }

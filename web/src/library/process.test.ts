@@ -29,7 +29,7 @@ describe('processPhoto', () => {
     const photo = await processPhoto(file, codec)
 
     expect(codec.decode).toHaveBeenCalledWith(file, { size: { width: 1600, height: 1200 }, orientation: 1 })
-    expect(photo).toMatchObject({ width: 4032, height: 3024, takenAt: '2024-06-01T14:03:22' })
+    expect(photo).toMatchObject({ width: 4032, height: 3024, takenAt: '2024-06-01T14:03:22', timeSource: 'camera' })
     expect(photo.contentHash).toMatch(/^[0-9a-f]{64}$/)
     expect(Math.max(photo.thumbWidth, photo.thumbHeight)).toBe(THUMB_MAX_EDGE)
     expect(codec.encodeJpeg).toHaveBeenCalledWith(expect.anything(), 512, 384)
@@ -82,6 +82,7 @@ describe('processPhoto', () => {
     const pb = await processPhoto(b, fakeCodec(10, 10).codec)
 
     expect(pa.takenAt).toBe('2022-01-02T03:04:05')
+    expect(pa.timeSource).toBe('file')
     expect(pa.contentHash).toBe(pb.contentHash)
   })
 

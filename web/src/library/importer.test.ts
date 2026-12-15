@@ -5,6 +5,7 @@ import type { ProcessedPhoto, WorkerRequest, WorkerResponse } from './process.ts
 const processed = (contentHash: string): ProcessedPhoto => ({
   contentHash,
   takenAt: '2024-01-01T00:00:00',
+  timeSource: 'camera',
   width: 1,
   height: 1,
   thumb: new ArrayBuffer(1),

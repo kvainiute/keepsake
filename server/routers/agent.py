@@ -29,7 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from server.album_plan import LAYOUT_SLOTS, MAX_SPREADS, AlbumPlan, check_plan, known_photo_ids
+from server.album_plan import AlbumPlan, AlbumSpec, check_plan, known_photo_ids
 from server.auth import current_user, now
 from server.config import get_settings
 from server.db import get_session
@@ -44,6 +44,7 @@ BROWSER_TOOLS: frozenset[str] = frozenset({"search_photos", "get_photo_quality"}
 SUBMIT_TOOL = "submit_album_plan"
 MAX_STEPS = 16
 STEP_RETENTION = timedelta(days=30)
+MAX_PARTS = 100
 
 PersonId = Annotated[str, StringConstraints(pattern=r"^P\d{1,6}$")]
 PhotoId = Annotated[str, StringConstraints(pattern=r"^photo_\d{1,9}$")]
@@ -55,19 +56,32 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+PartNumber = Annotated[int, Field(ge=1, le=MAX_PARTS)]
+
+
+class DayPartSummary(_Strict):
+    part: PartNumber
+    photos: Count
+    scenes: dict[SceneLabel, Count] = Field(default_factory=dict, max_length=3)
+
+
 class LibrarySummary(_Strict):
     photos: Count
     people: dict[PersonId, Count] = Field(default_factory=dict, max_length=1000)
     scenes: dict[SceneLabel, Count] = Field(default_factory=dict)
+    parts: list[DayPartSummary] = Field(default_factory=list, max_length=MAX_PARTS)
 
 
 class PhotoHit(_Strict):
     id: PhotoId
+    order: Count | None = None
+    part: PartNumber | None = None
     person_ids: list[PersonId] = Field(default_factory=list, max_length=50)
     scenes: list[SceneLabel] = Field(default_factory=list, max_length=10)
 
 
 class SearchPhotosResult(_Strict):
+    total: Count
     photos: list[PhotoHit] = Field(max_length=500)
 
 
@@ -110,6 +124,7 @@ class StartRunRequest(BaseModel):
     # People replaced by ids and the rest lowercased, e.g. "album for P3, 40 photos, skip dancing".
     instruction: str = Field(min_length=1, max_length=2000)
     library_summary: LibrarySummary
+    album: AlbumSpec
 
     @field_validator("instruction")
     @classmethod
@@ -135,13 +150,29 @@ SYSTEM_PROMPT = f"""You plan personal photo albums. You never see photos or name
 like P3, photos are ids like photo_142, and scenes are lowercase labels like "ceremony".
 
 Tools run in the user's browser against their local library:
-- search_photos finds photos by scene label and/or person ids.
+- search_photos finds photos by part of the day, scene label and/or person ids.
 - get_photo_quality scores photos so you can drop blurry shots and near-duplicates.
+
+The library summary lists the parts of the day in order (part 1, part 2, ...), each with its photo \
+count and most common scenes. The user arranged these parts; they are what happened and in what \
+order. Unless the user leaves something out, give every part photos in proportion to its size, \
+searching each part (with the requested people where that still finds photos) rather than relying \
+on scene labels, which are approximate hints. Without parts, cover every scene with a meaningful \
+count instead. When a search's total is larger than what it returned, narrow it by part, scene or \
+person rather than assuming you saw everything.
+
+The request gives the user's physical album: how many pages it has and how many prints fit on a page. \
+Fill every page, using up to that many photos per page, unless the library or the user's instruction \
+calls for fewer photos; when you have fewer photos than pages, search for more. Arrange pages by part, \
+then by order (the photo's position in the day by camera time); a page may hold photos from \
+neighbouring parts. When the user's instruction gives the order of events and it differs from the \
+order of the parts, follow the user's order of parts. Photos without an order have no reliable \
+time: keep them within their part.
 
 When the album is ready, call {SUBMIT_TOOL}. Rules for the plan:
 - Use only photo ids that a tool returned in this conversation, each at most once.
-- Layouts and their photo counts: {", ".join(f"{k}={v}" for k, v in LAYOUT_SLOTS.items())}.
-- Between 1 and {MAX_SPREADS} spreads, in the order they should appear.
+- Pages in the order they appear, exactly the album's page count once the tools have returned that \
+  many photos, each with 1 to photos_per_page photos.
 If the server rejects a plan it tells you why; fix those problems and submit again.
 
 Follow the user's instruction about who, how many photos, and what to leave out. Every reply must \
@@ -150,11 +181,19 @@ call at least one tool."""
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "search_photos",
-        "description": "Search the user's library. Returns photo ids with their person ids and scene labels.",
+        "description": (
+            "Search the user's library. Returns total (matches before the limit) and photos with their "
+            "part of the day, order in the day when the camera time is known, person ids and scene "
+            "labels. Without a scene, photos come in day order; with one, best match first."
+        ),
         "strict": True,
         "input_schema": {
             "type": "object",
             "properties": {
+                "part": {
+                    "type": "integer",
+                    "description": "Part of the day from the library summary, or 0 for any part.",
+                },
                 "scene": {
                     "type": "string",
                     "enum": ["", *SCENE_LABELS],
@@ -167,7 +206,7 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "limit": {"type": "integer", "description": "Maximum photos to return, 1 to 200."},
             },
-            "required": ["scene", "person_ids", "limit"],
+            "required": ["part", "scene", "person_ids", "limit"],
             "additionalProperties": False,
         },
     },
@@ -189,20 +228,17 @@ TOOLS: list[dict[str, Any]] = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "spreads": {
+                "pages": {
                     "type": "array",
                     "items": {
                         "type": "object",
-                        "properties": {
-                            "layout": {"type": "string", "enum": list(LAYOUT_SLOTS)},
-                            "photo_ids": {"type": "array", "items": {"type": "string"}},
-                        },
-                        "required": ["layout", "photo_ids"],
+                        "properties": {"photo_ids": {"type": "array", "items": {"type": "string"}}},
+                        "required": ["photo_ids"],
                         "additionalProperties": False,
                     },
                 }
             },
-            "required": ["spreads"],
+            "required": ["pages"],
             "additionalProperties": False,
         },
     },
@@ -253,8 +289,10 @@ def call_model(messages: list[dict[str, Any]]) -> ModelReply:
 
 def _first_user_turn(request: dict[str, Any]) -> list[dict[str, Any]]:
     summary = json.dumps(request["library_summary"], sort_keys=True, separators=(",", ":"))
+    album = json.dumps(request["album"], sort_keys=True, separators=(",", ":"))
     text = (
         f"<instruction>{request['instruction']}</instruction>\n<library_summary>{summary}</library_summary>"
+        f"\n<album>{album}</album>"
     )
     return [{"type": "text", "text": text}]
 
@@ -351,6 +389,7 @@ def _record_step(
     request: dict[str, Any],
     reply: ModelReply,
     known_ids: set[str],
+    album: AlbumSpec,
 ) -> StepResponse:
     tool_uses = _tool_uses(reply.content)
     browser_calls = [t for t in tool_uses if t["name"] in BROWSER_TOOLS]
@@ -365,7 +404,7 @@ def _record_step(
     elif any(t["name"] not in BROWSER_TOOLS and t["name"] != SUBMIT_TOOL for t in tool_uses):
         status, error_code = "failed", "unknown_tool"
     elif submits:
-        plan, validation_errors = check_plan(submits[-1]["input"], known_ids)
+        plan, validation_errors = check_plan(submits[-1]["input"], known_ids, album)
         if len(submits) > 1:
             validation_errors.insert(0, f"submit {SUBMIT_TOOL} once per reply")
         if not validation_errors:
@@ -443,7 +482,11 @@ def start_run(
     session.commit()
     log_event("agent.run.started", user_id=user.id, run_id=run.id)
 
-    request = {"instruction": body.instruction, "library_summary": body.library_summary.model_dump()}
+    request = {
+        "instruction": body.instruction,
+        "library_summary": body.library_summary.model_dump(),
+        "album": body.album.model_dump(),
+    }
     try:
         reply = call_model(_messages([], request))
     except ModelUnavailable as exc:
@@ -459,7 +502,7 @@ def start_run(
         )
         raise HTTPException(status_code=502, detail="Agent is unavailable, no credit was used") from None
     try:
-        return _record_step(session, run, 0, request, reply, set())
+        return _record_step(session, run, 0, request, reply, set(), body.album)
     except Exception:
         session.rollback()
         _refund_credit(session, entitlement_id)
@@ -485,8 +528,8 @@ def next_step(
     steps = list(
         session.scalars(select(AgentStep).where(AgentStep.run_id == run.id).order_by(AgentStep.index))
     )
-    if not steps:
-        raise HTTPException(status_code=409, detail="Run has no steps")
+    if not steps or "album" not in steps[0].request:
+        raise HTTPException(status_code=409, detail="Run has no steps or predates album details")
     previous = steps[-1]
     pending = [c["id"] for c in previous.tool_calls if c["name"] in BROWSER_TOOLS]
     posted = [r.tool_call_id for r in body.tool_results]
@@ -547,7 +590,9 @@ def next_step(
     ]
     known_ids = known_photo_ids(browser_results)
     try:
-        return _record_step(session, run, index, request, reply, known_ids)
+        return _record_step(
+            session, run, index, request, reply, known_ids, AlbumSpec(**steps[0].request["album"])
+        )
     except Exception:
         session.rollback()
         _release_step(session, run.id, index)

@@ -6,6 +6,11 @@ type DirectoryHandle = {
   values(): AsyncIterable<DirectoryHandle | FileHandle>
 }
 type FileHandle = { kind: 'file'; name: string; getFile(): Promise<File> }
+
+// Where a picked file came from, so the album export can read the full-size original later.
+export type OriginalHandle = { file: FileSystemFileHandle; dir: FileSystemDirectoryHandle }
+const handles = new WeakMap<File, OriginalHandle>()
+export const originalHandle = (file: File): OriginalHandle | undefined => handles.get(file)
 type DirectoryPicker = (options?: { id?: string; mode?: 'read' }) => Promise<DirectoryHandle>
 
 export function isPhotoName(name: string): boolean {
@@ -31,13 +36,15 @@ export async function pickFolderWithFsAccess(): Promise<File[] | null> {
   return collectPhotos(root)
 }
 
-export async function collectPhotos(dir: DirectoryHandle): Promise<File[]> {
+export async function collectPhotos(dir: DirectoryHandle, root: DirectoryHandle = dir): Promise<File[]> {
   const files: File[] = []
   for await (const entry of dir.values()) {
     if (entry.kind === 'directory') {
-      if (!entry.name.startsWith('.')) files.push(...(await collectPhotos(entry)))
+      if (!entry.name.startsWith('.')) files.push(...(await collectPhotos(entry, root)))
     } else if (isPhotoName(entry.name)) {
-      files.push(await entry.getFile())
+      const file = await entry.getFile()
+      handles.set(file, { file: entry as unknown as FileSystemFileHandle, dir: root as unknown as FileSystemDirectoryHandle })
+      files.push(file)
     }
   }
   return files

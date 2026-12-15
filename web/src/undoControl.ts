@@ -38,3 +38,8 @@ export async function undoable(db: IDBDatabase, ids: string[], message: string, 
   }
   emit()
 }
+
+export function offerUndo(message: string, undo: () => void) {
+  current = { id: ++next, message, undo: async () => undo() }
+  emit()
+}

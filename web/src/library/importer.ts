@@ -61,7 +61,7 @@ export function createWorkerPool(
 export async function importPhotos(
   files: File[],
   process: (file: File) => Promise<ProcessedPhoto>,
-  store: (photo: ProcessedPhoto) => Promise<{ added: boolean }>,
+  store: (photo: ProcessedPhoto, file: File) => Promise<{ added: boolean }>,
   { concurrency, onProgress }: { concurrency: number; onProgress?: (p: ImportProgress) => void },
 ): Promise<ImportProgress> {
   const progress: ImportProgress = { total: files.length, done: 0, added: 0, duplicates: 0, failed: 0 }
@@ -71,7 +71,7 @@ export async function importPhotos(
     while (next < files.length) {
       const file = files[next++]
       try {
-        const { added } = await store(await process(file))
+        const { added } = await store(await process(file), file)
         if (added) progress.added++
         else progress.duplicates++
       } catch {

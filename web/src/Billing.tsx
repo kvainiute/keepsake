@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-
-type Kind = 'event_pass' | 'ai_credits'
+import { CHECKOUT_KIND_KEY, type Kind, startCheckout } from './checkout.ts'
 
 type Entitlement = { id: string; kind: Kind; quantity: number; created_at: string }
 
@@ -8,7 +7,6 @@ type Entitlements = { state: 'loading' } | { state: 'ok'; rows: Entitlement[] } 
 
 const POLL_INTERVAL_MS = 2000
 const POLL_ATTEMPTS = 10
-const CHECKOUT_KIND_KEY = 'keepsake.checkoutKind'
 
 async function fetchEntitlements(): Promise<Entitlement[]> {
   const res = await fetch('/api/me/entitlements')
@@ -85,15 +83,7 @@ export default function Billing() {
     setBusy(true)
     setError(null)
     try {
-      const res = await fetch('/api/billing/checkout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind }),
-      })
-      if (!res.ok) throw new Error(String(res.status))
-      const { url } = await res.json()
-      sessionStorage.setItem(CHECKOUT_KIND_KEY, kind)
-      window.location.assign(url)
+      await startCheckout(kind)
     } catch {
       setError('Couldn’t start checkout. Please try again in a moment.')
       setBusy(false)

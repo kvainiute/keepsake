@@ -1,9 +1,12 @@
-import { type ComponentType, type DragEvent, useCallback, useEffect, useRef, useState } from 'react'
+import { type ComponentType, type DragEvent, useCallback, useMemo, useEffect, useRef, useState } from 'react'
 import { photosFromDrop } from './library/drop.ts'
 import { createWorkerPool, defaultWorkerCount, type ImportProgress, importPhotos } from './library/importer.ts'
-import { hasDirectoryPicker, photosFromFileList, pickFolderWithFsAccess } from './library/picker.ts'
+import { hasDirectoryPicker, originalHandle, photosFromFileList, pickFolderWithFsAccess } from './library/picker.ts'
+import { saveOriginal } from './library/originals.ts'
 import { useLargeUrls } from './thumbs.ts'
 import ActionBar from './ActionBar.tsx'
+import AlbumBuilder from './AlbumBuilder.tsx'
+import DayParts from './DayParts.tsx'
 import DeleteLocalData from './DeleteLocalData.tsx'
 import Drawer from './Drawer.tsx'
 import PhotoPreview from './PhotoPreview.tsx'
@@ -39,13 +42,14 @@ import {
   type PhotoRecord,
 } from './library/storage.ts'
 
-type Step = 'photos' | 'options' | 'scan' | 'results'
+type Step = 'photos' | 'options' | 'scan' | 'results' | 'album'
 
 const STEPS: { id: Step; label: string }[] = [
   { id: 'photos', label: 'Photos' },
   { id: 'options', label: 'Options' },
   { id: 'scan', label: 'Finding people' },
   { id: 'results', label: 'Results' },
+  { id: 'album', label: 'Album' },
 ]
 
 const NO_BYTES: Bytes = { loaded: 0, total: 0 }
@@ -120,7 +124,13 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
       const size = defaultWorkerCount()
       const pool = createWorkerPool(size)
       try {
-        const result = await importPhotos(files, pool.process, (p) => addPhoto(db, p), {
+        const store = async (p: Parameters<typeof addPhoto>[1], file: File) => {
+          const saved = await addPhoto(db, p, file.webkitRelativePath || file.name)
+          const handle = originalHandle(file)
+          if (handle) await saveOriginal(db, saved.id, handle)
+          return saved
+        }
+        const result = await importPhotos(files, pool.process, store, {
           concurrency: size,
           onProgress: setProgress,
         })
@@ -183,8 +193,7 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
     onChange()
   }
 
-  const byId = new Map(photos.map((p) => [p.id, p]))
-  const shown = hits ? hits.flatMap((h) => byId.get(h.id) ?? []) : photos
+  const photoIds = useMemo(() => photos.map((p) => p.id), [photos])
   const selected = open?.kind === 'photo' ? open.id : null
   const selectedPhoto = photos.find((p) => p.id === selected)
   const closeDrawer = useCallback(() => setOpen(null), [])
@@ -239,6 +248,7 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
     options: !scanning && !busy && photos.length > 0,
     scan: false,
     results: !scanning && !busy && status.people > 0,
+    album: !scanning && !busy && status.people > 0,
   }
   const current = step ?? 'photos'
   const scanned = status.mode !== null && status.pending[status.mode] === 0 && status.people > 0
@@ -249,6 +259,7 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
       : 'Choose how',
     scan: scanning ? `${Math.floor(scanFraction * 100)}%` : scanned ? 'Done' : 'Not yet',
     results: status.people > 0 ? `${status.people} people` : 'Not yet',
+    album: 'Plan and print',
   }
 
   return (
@@ -367,31 +378,25 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
             open={open?.kind === 'person' ? open.id : null}
             onOpen={openPerson}
           />
-          <section className="card library">
-            <div className="library-bar">
-              <h2>Photos</h2>
-              <span className="hint">Choose a photo to see who is in it</span>
-            </div>
-            <PhotoSearch
-              db={db}
-              photoCount={photos.length}
-              revision={revision}
-              wordSearch={status.wordSearch}
-              onWordSearch={(on) => saveOption(() => setWordSearch(db, on))}
-              onResults={setHits}
-            />
-            <ul className="grid">
-              {shown.map((p) => (
-                <Thumb
-                  key={p.id}
-                  db={db}
-                  photo={p}
-                  selected={p.id === selected}
-                  onSelect={() => (p.id === selected ? animateDrawerClosed() : setOpen({ kind: 'photo', id: p.id }))}
-                />
-              ))}
-            </ul>
-          </section>
+          <DayParts
+            db={db}
+            photoIds={photoIds}
+            revision={revision}
+            wordSearch={status.wordSearch}
+            hits={hits ? hits.map((h) => h.id) : null}
+            openId={selected}
+            onOpen={(id) => (id === selected ? animateDrawerClosed() : setOpen({ kind: 'photo', id }))}
+            search={
+              <PhotoSearch
+                db={db}
+                photoCount={photos.length}
+                revision={revision}
+                wordSearch={status.wordSearch}
+                onWordSearch={(on) => saveOption(() => setWordSearch(db, on))}
+                onResults={setHits}
+              />
+            }
+          />
           {selectedPhoto && (
             <Drawer title={selectedPhoto.id} detail={selectedPhoto.takenAt.replace('T', ' ')} onClose={closeDrawer}>
               <SelectedPhoto db={db} photo={selectedPhoto} photos={photos} revision={revision} onChange={onChange} />
@@ -399,6 +404,8 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
           )}
         </>
       )}
+
+      {current === 'album' && db && <AlbumBuilder db={db} photos={photos} revision={revision} wordSearch={status.wordSearch} />}
 
       <DeleteLocalData db={db} disabled={busy || scanning} />
     </div>

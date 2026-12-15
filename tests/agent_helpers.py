@@ -7,7 +7,18 @@ from server.db import _session_factory
 from server.models import AuthSession, Entitlement, User
 from server.routers import agent
 
-SUMMARY = {"photos": 160, "people": {"P3": 120, "P7": 40}, "scenes": {"ceremony": 50, "dancing": 30}}
+SUMMARY = {
+    "photos": 160,
+    "people": {"P3": 120, "P7": 40},
+    "scenes": {"ceremony": 50, "dancing": 30},
+    "parts": [
+        {"part": 1, "photos": 60, "scenes": {"ceremony": 40}},
+        {"part": 2, "photos": 100, "scenes": {}},
+    ],
+}
+
+
+ALBUM = {"pages": 20, "photos_per_page": 2}
 
 
 def sign_in(client, monkeypatch, credits: int | None = 1, email: str = "agent@example.com") -> str:
@@ -58,17 +69,22 @@ class ScriptedModel:
 
 
 def search(call_id: str = "toolu_1") -> dict[str, Any]:
-    return tool_use(call_id, "search_photos", {"scene": "ceremony", "person_ids": ["P3"], "limit": 50})
-
-
-def submit(*spreads: tuple[str, list[str]], call_id: str = "toolu_s") -> dict[str, Any]:
     return tool_use(
-        call_id, "submit_album_plan", {"spreads": [{"layout": lay, "photo_ids": ids} for lay, ids in spreads]}
+        call_id, "search_photos", {"part": 1, "scene": "ceremony", "person_ids": ["P3"], "limit": 50}
     )
+
+
+def submit(*pages: list[str], call_id: str = "toolu_s") -> dict[str, Any]:
+    return tool_use(call_id, "submit_album_plan", {"pages": [{"photo_ids": ids} for ids in pages]})
 
 
 def photos_result(call_id: str = "toolu_1", ids: tuple[str, ...] = ("photo_1", "photo_2", "photo_3")) -> dict:
     return {
         "tool_call_id": call_id,
-        "content": {"photos": [{"id": i, "person_ids": ["P3"], "scenes": ["ceremony"]} for i in ids]},
+        "content": {
+            "total": len(ids),
+            "photos": [
+                {"id": i, "order": n, "person_ids": ["P3"], "scenes": ["ceremony"]} for n, i in enumerate(ids)
+            ],
+        },
     }
