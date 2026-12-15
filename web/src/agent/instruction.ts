@@ -1,6 +1,8 @@
 import { normaliseInstruction } from './client.ts'
 
 export type NamedPerson = { id: string; name: string }
+// A part of the day the user named; number is null when the part is left out of the album.
+export type NamedPart = { label: string; number: number | null }
 
 export type PreparedInstruction = {
   // What is sent: people as ids, everything else lowercased.
@@ -82,8 +84,19 @@ function aliasPattern(alias: Alias): RegExp {
   return new RegExp(`(?<!${LETTER})${body}(?!${LETTER})`, 'gu')
 }
 
-export function prepareInstruction(input: string, people: NamedPerson[]): PreparedInstruction {
-  const text = clean(input)
+function replacePartLabels(text: string, parts: NamedPart[]): string {
+  let out = text
+  for (const part of [...parts].sort((a, b) => b.label.length - a.label.length)) {
+    const label = clean(part.label)
+    if (!label) continue
+    const pattern = new RegExp(`(?<!${LETTER})${escape(label)}(?!${LETTER})`, 'giu')
+    out = out.replace(pattern, part.number === null ? 'skipped part' : `part ${part.number}`)
+  }
+  return out
+}
+
+export function prepareInstruction(input: string, people: NamedPerson[], parts: NamedPart[] = []): PreparedInstruction {
+  const text = replacePartLabels(clean(input), parts)
   const { folded, origin } = fold(text)
   const taken = new Array<boolean>(folded.length).fill(false)
   const hits: { start: number; end: number; ids: string[]; word: string }[] = []

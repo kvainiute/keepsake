@@ -17,11 +17,12 @@ export interface LibrarySummary {
   photos: number
   people: Partial<Record<PersonId, number>>
   scenes: Partial<Record<SceneLabel, number>>
+  parts: { part: number; photos: number; scenes: Partial<Record<SceneLabel, number>> }[]
 }
 
 export interface SearchPhotosResult {
   total: number
-  photos: { id: PhotoId; order?: number; person_ids: PersonId[]; scenes: SceneLabel[] }[]
+  photos: { id: PhotoId; part?: number; order?: number; person_ids: PersonId[]; scenes: SceneLabel[] }[]
 }
 
 export interface PhotoQualityResult {

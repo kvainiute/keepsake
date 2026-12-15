@@ -44,6 +44,7 @@ BROWSER_TOOLS: frozenset[str] = frozenset({"search_photos", "get_photo_quality"}
 SUBMIT_TOOL = "submit_album_plan"
 MAX_STEPS = 16
 STEP_RETENTION = timedelta(days=30)
+MAX_PARTS = 100
 
 PersonId = Annotated[str, StringConstraints(pattern=r"^P\d{1,6}$")]
 PhotoId = Annotated[str, StringConstraints(pattern=r"^photo_\d{1,9}$")]
@@ -55,15 +56,26 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+PartNumber = Annotated[int, Field(ge=1, le=MAX_PARTS)]
+
+
+class DayPartSummary(_Strict):
+    part: PartNumber
+    photos: Count
+    scenes: dict[SceneLabel, Count] = Field(default_factory=dict, max_length=3)
+
+
 class LibrarySummary(_Strict):
     photos: Count
     people: dict[PersonId, Count] = Field(default_factory=dict, max_length=1000)
     scenes: dict[SceneLabel, Count] = Field(default_factory=dict)
+    parts: list[DayPartSummary] = Field(default_factory=list, max_length=MAX_PARTS)
 
 
 class PhotoHit(_Strict):
     id: PhotoId
     order: Count | None = None
+    part: PartNumber | None = None
     person_ids: list[PersonId] = Field(default_factory=list, max_length=50)
     scenes: list[SceneLabel] = Field(default_factory=list, max_length=10)
 
@@ -137,18 +149,19 @@ SYSTEM_PROMPT = f"""You plan personal photo albums. You never see photos or name
 like P3, photos are ids like photo_142, and scenes are lowercase labels like "ceremony".
 
 Tools run in the user's browser against their local library:
-- search_photos finds photos by scene label and/or person ids.
+- search_photos finds photos by part of the day, scene label and/or person ids.
 - get_photo_quality scores photos so you can drop blurry shots and near-duplicates.
 
-The library summary counts photos per scene: that is what happened at the event. Unless the user \
-leaves a moment out, cover every scene with a meaningful count (ceremony, speeches, first dance and \
-so on), searching each one by scene, with the requested people where that still finds photos. \
-Scene labels are approximate, so a moment can carry several labels. When a search's total is larger \
-than what it returned, narrow it by scene or person rather than assuming you saw everything.
+The library summary lists the parts of the day in order (part 1, part 2, ...), each with its photo \
+count and most common scenes. The user arranged these parts; they are what happened and in what \
+order. Unless the user leaves something out, give every part photos in proportion to its size, \
+searching each part (with the requested people where that still finds photos) rather than relying \
+on scene labels, which are approximate hints. Without parts, cover every scene with a meaningful \
+count instead. When a search's total is larger than what it returned, narrow it by part, scene or \
+person rather than assuming you saw everything.
 
-A photo's order is its position in the day by the camera's capture time. Put spreads and the photos \
-inside them in that order unless the user asks otherwise. Photos without an order have no reliable \
-time (downloads, shared copies): place them by their scene among the ordered ones.
+Arrange spreads by part, then by order (the photo's position in the day by camera time). Photos \
+without an order have no reliable time: keep them within their part.
 
 When the album is ready, call {SUBMIT_TOOL}. Rules for the plan:
 - Use only photo ids that a tool returned in this conversation, each at most once.
@@ -164,13 +177,17 @@ TOOLS: list[dict[str, Any]] = [
         "name": "search_photos",
         "description": (
             "Search the user's library. Returns total (matches before the limit) and photos with their "
-            "order in the day when the camera time is known, person ids and scene labels. Without a "
-            "scene, photos come oldest first; with one, best match first."
+            "part of the day, order in the day when the camera time is known, person ids and scene "
+            "labels. Without a scene, photos come in day order; with one, best match first."
         ),
         "strict": True,
         "input_schema": {
             "type": "object",
             "properties": {
+                "part": {
+                    "type": "integer",
+                    "description": "Part of the day from the library summary, or 0 for any part.",
+                },
                 "scene": {
                     "type": "string",
                     "enum": ["", *SCENE_LABELS],
@@ -183,7 +200,7 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "limit": {"type": "integer", "description": "Maximum photos to return, 1 to 200."},
             },
-            "required": ["scene", "person_ids", "limit"],
+            "required": ["part", "scene", "person_ids", "limit"],
             "additionalProperties": False,
         },
     },

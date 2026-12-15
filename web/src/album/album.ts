@@ -28,6 +28,25 @@ export function fromPlan(plan: AlbumPlan, known: Set<string>): Spread[] {
     .map((ids) => spread(ids.slice(0, 4)))
 }
 
+// Puts the album's photos in day order and refills the same sequence of spreads. A photo outside the
+// day's parts stays right after the photo the plan put before it.
+export function sortByDay(album: Spread[], rank: Map<string, number>): Spread[] {
+  const planned = album.flatMap((s) => s.photoIds)
+  let last = -1
+  const keyed = planned.map((id, i) => {
+    const r = rank.get(id)
+    if (r !== undefined) last = r
+    return { id, key: r ?? last + 0.5, i }
+  })
+  const sorted = keyed.sort((a, b) => a.key - b.key || a.i - b.i).map((k) => k.id)
+  let at = 0
+  return album.map((s) => {
+    const photoIds = sorted.slice(at, at + s.photoIds.length)
+    at += s.photoIds.length
+    return { ...s, photoIds }
+  })
+}
+
 export const usedPhotoIds = (album: Spread[]): Set<string> => new Set(album.flatMap((s) => s.photoIds))
 
 export function removePhoto(album: Spread[], key: number, photoId: string): Spread[] {

@@ -1,5 +1,7 @@
 import { type AppearanceScan, listPhotoPeople } from '../appearance/storage.ts'
 import { groupMoments } from '../appearance/moments.ts'
+import { partScenes, type SceneCount } from '../day/scenes.ts'
+import { dayIndex } from '../day/storage.ts'
 import { takenAtMs } from '../appearance/time.ts'
 import { listPeople } from '../faces/storage.ts'
 import { getThumb, listPhotos, request } from '../library/storage.ts'
@@ -13,19 +15,26 @@ const PHOTO_ID = /^photo_\d{1,9}$/
 const SHARPNESS_HALF = 150
 
 export async function librarySummary(db: IDBDatabase, embedTexts: EmbedTexts | null): Promise<LibrarySummary> {
-  const [photos, presence, people, scenes] = await Promise.all([
+  const [photos, presence, people, scenes, day] = await Promise.all([
     listPhotos(db),
     listPhotoPeople(db),
     listPeople(db),
     embedTexts ? sceneSummary(db, embedTexts) : {},
+    dayIndex(db),
   ])
+  const partScenesById = embedTexts ? await partScenes(db, day.parts, embedTexts) : new Map<string, SceneCount[]>()
   const hidden = new Set(people.filter((p) => p.hidden).map((p) => p.id))
   const counts: Record<string, number> = {}
   for (const r of presence) {
     if (r.status !== 'confirmed' || hidden.has(r.personId)) continue
     counts[r.personId] = (counts[r.personId] ?? 0) + 1
   }
-  return { photos: photos.length, people: counts as LibrarySummary['people'], scenes }
+  const parts = day.parts.map((p, i) => ({
+    part: i + 1,
+    photos: p.photoIds.length,
+    scenes: Object.fromEntries((partScenesById.get(p.id) ?? []).map((s) => [s.label, s.count])),
+  }))
+  return { photos: photos.length, people: counts as LibrarySummary['people'], scenes, parts }
 }
 
 // Variance of a 4-neighbour Laplacian over the grey image, squashed to 0..1.

@@ -1,7 +1,7 @@
 import type { ProcessedPhoto } from './process.ts'
 
 const DB_NAME = 'keepsake-library'
-const DB_VERSION = 7
+const DB_VERSION = 8
 const NEXT_PHOTO_NUMBER = 'nextPhotoNumber'
 const DEDUP_KEY = 'dedupKey'
 
@@ -55,6 +55,10 @@ export function openLibrary(name = DB_NAME): Promise<IDBDatabase> {
     }
     if (event.oldVersion < 6) db.createObjectStore('clipEmbeddings', { keyPath: 'id' })
     if (event.oldVersion < 7) db.createObjectStore('originals', { keyPath: 'id' })
+    if (event.oldVersion < 8) {
+      db.createObjectStore('dayParts', { keyPath: 'id' })
+      db.createObjectStore('photoParts', { keyPath: 'photoId' }).createIndex('partId', 'partId')
+    }
   }
   return request(open).then((db) => {
     // Lets a tab running newer code upgrade the schema instead of waiting on this connection.
@@ -139,6 +143,8 @@ export async function clearLibrary(db: IDBDatabase): Promise<void> {
     'photoPeople',
     'clipEmbeddings',
     'originals',
+    'dayParts',
+    'photoParts',
   ]
   const tx = db.transaction(stores, 'readwrite')
   for (const store of stores) tx.objectStore(store).clear()

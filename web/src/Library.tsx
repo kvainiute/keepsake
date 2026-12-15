@@ -6,6 +6,7 @@ import { saveOriginal } from './library/originals.ts'
 import { useLargeUrls } from './thumbs.ts'
 import ActionBar from './ActionBar.tsx'
 import AlbumBuilder from './AlbumBuilder.tsx'
+import DayParts from './DayParts.tsx'
 import DeleteLocalData from './DeleteLocalData.tsx'
 import Drawer from './Drawer.tsx'
 import PhotoPreview from './PhotoPreview.tsx'
@@ -378,6 +379,7 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
             open={open?.kind === 'person' ? open.id : null}
             onOpen={openPerson}
           />
+          <DayParts db={db} photoCount={photos.length} revision={revision} wordSearch={status.wordSearch} />
           <section className="card library">
             <div className="library-bar">
               <h2>Photos</h2>

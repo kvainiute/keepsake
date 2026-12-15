@@ -231,6 +231,17 @@ def test_agent_rejects_names_and_files_without_logging_or_storing_them(https_cli
         {"instruction": "album for P3", "library_summary": {"photos": 3, "people": {AGENT_CANARY_NAME: 3}}},
         {"instruction": f"{AGENT_CANARY_NAME} wants an album with P3", "library_summary": SUMMARY},
         {"instruction": f"album for P3. {AGENT_CANARY_NAME} too", "library_summary": SUMMARY},
+        {
+            "instruction": "album for P3",
+            "library_summary": {**SUMMARY, "parts": [{"part": 1, "photos": 3, "label": AGENT_CANARY_NAME}]},
+        },
+        {
+            "instruction": "album for P3",
+            "library_summary": {
+                **SUMMARY,
+                "parts": [{"part": 1, "photos": 3, "scenes": {AGENT_CANARY_NAME.lower(): 3}}],
+            },
+        },
     ]
     responses = [https_client.post("/api/agent/runs", json=b) for b in bad_start]
 
@@ -242,6 +253,8 @@ def test_agent_rejects_names_and_files_without_logging_or_storing_them(https_cli
         {"photos": [{"id": "photo_1", "person_ids": [AGENT_CANARY_NAME.lower()]}]},
         {"photos": [{"id": "photo_1", "scenes": [AGENT_CANARY_NAME.lower()]}]},
         {"file": AGENT_CANARY_FILE},
+        {"total": 1, "photos": [{"id": "photo_1", "part": 1, "label": AGENT_CANARY_NAME}]},
+        {"total": 1, "photos": [{"id": "photo_1", "part": AGENT_CANARY_NAME}]},
     ):
         responses.append(
             https_client.post(

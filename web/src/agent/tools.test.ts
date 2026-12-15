@@ -53,7 +53,7 @@ describe('librarySummary', () => {
       ],
     )
     const summary = await librarySummary(db, null)
-    expect(summary).toEqual({ photos: 3, people: { P1: 2 }, scenes: {} })
+    expect(summary).toEqual({ photos: 3, people: { P1: 2 }, scenes: {}, parts: [{ part: 1, photos: 3, scenes: {} }] })
     expect(JSON.stringify(summary)).not.toMatch(/grandma|waiter|tom/i)
   })
 })
@@ -117,7 +117,7 @@ describe('search_photos without the search model', () => {
     const run = browserTools(db, null)
     expect(await run(call('search_photos', { scene: '', person_ids: ['P1'], limit: 10 }))).toEqual({
       total: 1,
-      photos: [{ id: 'photo_2', order: 1, person_ids: ['P1'], scenes: [] }],
+      photos: [{ id: 'photo_2', part: 1, order: 1, person_ids: ['P1'], scenes: [] }],
     })
   })
 
@@ -127,9 +127,9 @@ describe('search_photos without the search model', () => {
     expect(await run(call('search_photos', { scene: '', person_ids: [], limit: 10 }))).toEqual({
       total: 3,
       photos: [
-        { id: 'photo_1', person_ids: [], scenes: [] },
-        { id: 'photo_2', order: 0, person_ids: [], scenes: [] },
-        { id: 'photo_3', order: 1, person_ids: [], scenes: [] },
+        { id: 'photo_2', part: 1, order: 0, person_ids: [], scenes: [] },
+        { id: 'photo_3', part: 1, order: 1, person_ids: [], scenes: [] },
+        { id: 'photo_1', part: 2, person_ids: [], scenes: [] },
       ],
     })
   })
@@ -140,8 +140,8 @@ describe('search_photos without the search model', () => {
     expect(await run(call('search_photos', { scene: '', person_ids: [], limit: 2 }))).toEqual({
       total: 3,
       photos: [
-        { id: 'photo_3', order: 0, person_ids: [], scenes: [] },
-        { id: 'photo_2', order: 1, person_ids: [], scenes: [] },
+        { id: 'photo_3', part: 1, order: 0, person_ids: [], scenes: [] },
+        { id: 'photo_2', part: 1, order: 1, person_ids: [], scenes: [] },
       ],
     })
   })
@@ -151,6 +151,23 @@ describe('search_photos without the search model', () => {
     const run = browserTools(db, null)
     expect(await run(call('search_photos', { scene: 'cake', person_ids: [], limit: 10 }))).toEqual({ error: 'bad_input' })
     expect(await run(call('search_photos', { scene: '', person_ids: ['Grandma'], limit: 10 }))).toEqual({ error: 'bad_input' })
+    expect(await run(call('search_photos', { part: 2, scene: '', person_ids: [], limit: 10 }))).toEqual({ error: 'bad_input' })
+  })
+
+  it('searches one part and leaves out parts the user skipped', async () => {
+    const db = await library(6, (i) => (i < 3 ? i : 40 + i))
+    const longGap = await import('../day/storage.ts')
+    const day = await longGap.refreshDay(db)
+    expect(day.parts).toHaveLength(1)
+    await longGap.splitPartAt(db, 'photo_4')
+    const [, second] = (await longGap.loadDay(db)).parts
+    const run = browserTools(db, null)
+    const ids = async (part: number) =>
+      ((await run(call('search_photos', { part, scene: '', person_ids: [], limit: 10 }))) as { photos: { id: string }[] }).photos.map((p) => p.id)
+    expect(await ids(2)).toEqual(['photo_4', 'photo_5', 'photo_6'])
+    await longGap.setPartSkipped(db, second.id, true)
+    expect(await ids(0)).toEqual(['photo_1', 'photo_2', 'photo_3'])
+    expect(await run(call('search_photos', { part: 2, scene: '', person_ids: [], limit: 10 }))).toEqual({ error: 'bad_input' })
   })
 })
 
@@ -189,7 +206,7 @@ describe('runAgent', () => {
       if (c.name === 'get_photo_quality') throw new Error('decode failed')
       return { total: 1, photos: [{ id: 'photo_1' as const, order: 0, person_ids: [], scenes: [] }] }
     }
-    const final = await runAgent({ instruction: 'an album for P1', library_summary: { photos: 1, people: {}, scenes: {} } }, runTool, (s) => seen.push(s))
+    const final = await runAgent({ instruction: 'an album for P1', library_summary: { photos: 1, people: {}, scenes: {}, parts: [] } }, runTool, (s) => seen.push(s))
     expect(final.album_plan).toEqual(plan)
     expect(seen.map((s) => s.validation_errors)).toEqual([[], ['spreads.0: wrong count'], []])
     expect(sent[1]).toEqual({
@@ -204,7 +221,7 @@ describe('runAgent', () => {
   it('marks error results and can resume a step that failed upstream', async () => {
     respond(step({ tool_calls: [{ id: 't1', name: 'get_photo_quality', input: {} }] }), 502)
     const runTool = async () => ({ error: 'not_found' as const })
-    const err = await runAgent({ instruction: 'x', library_summary: { photos: 0, people: {}, scenes: {} } }, runTool).catch((e) => e)
+    const err = await runAgent({ instruction: 'x', library_summary: { photos: 0, people: {}, scenes: {}, parts: [] } }, runTool).catch((e) => e)
     expect(err).toBeInstanceOf(AgentError)
     expect(err.status).toBe(502)
     expect(err.resume).toEqual({
@@ -220,7 +237,7 @@ describe('runAgent', () => {
 
   it('throws the status when the run cannot start', async () => {
     respond(402)
-    const err = await runAgent({ instruction: 'x', library_summary: { photos: 0, people: {}, scenes: {} } }, async () => ({ photos: [] })).catch((e) => e)
+    const err = await runAgent({ instruction: 'x', library_summary: { photos: 0, people: {}, scenes: {}, parts: [] } }, async () => ({ photos: [] })).catch((e) => e)
     expect(err).toMatchObject({ status: 402, resume: null })
   })
 })

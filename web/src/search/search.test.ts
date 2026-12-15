@@ -188,13 +188,13 @@ describe('searchPhotos', () => {
   it('answers the agent tool with ids and known scene labels only', async () => {
     const db = await wedding()
     const result = await runSearchPhotosTool(db, fakeEmbedTexts(), { scene: 'dancing', person_ids: ['P3'], limit: 10 })
-    const hit = { id: expect.stringMatching(/^photo_[23]$/), order: expect.any(Number), person_ids: expect.any(Array), scenes: expect.arrayContaining(['dancing']) }
+    const hit = { id: expect.stringMatching(/^photo_[23]$/), part: expect.any(Number), order: expect.any(Number), person_ids: expect.any(Array), scenes: expect.arrayContaining(['dancing']) }
     expect(result).toEqual({ total: 2, photos: [hit, hit] })
     const json = JSON.stringify(result)
     expect(json).not.toContain('P9')
     expect(json).not.toMatch(/anna|example/i)
     for (const photo of result.photos) {
-      expect(Object.keys(photo).sort()).toEqual(['id', 'order', 'person_ids', 'scenes'])
+      expect(Object.keys(photo).sort()).toEqual(['id', 'order', 'part', 'person_ids', 'scenes'])
       for (const s of photo.scenes) expect(SCENE_LABELS).toContain(s)
     }
 

@@ -1,0 +1,98 @@
+.day-parts > .hint,
+.day-parts > .error {
+  padding: 0 16px;
+}
+
+.day-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 16px 16px;
+  display: grid;
+  gap: 12px;
+}
+
+.day-list > li {
+  border: 1px solid var(--separator);
+  border-radius: 10px;
+  padding: 10px;
+}
+
+.day-list > li.skipped {
+  opacity: 0.55;
+}
+
+.day-list > li.drop-target {
+  outline: 2px dashed var(--accent);
+  outline-offset: 2px;
+}
+
+.day-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.day-head input[type='text'],
+.day-head input:not([type]) {
+  font: inherit;
+  font-weight: 600;
+  padding: 6px 10px;
+  border: 1px solid var(--separator);
+  border-radius: 8px;
+  min-width: 12rem;
+}
+
+.day-include {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.day-strip {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0 0 4px;
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+}
+
+.day-strip li {
+  flex: 0 0 72px;
+  height: 72px;
+  background: var(--fill);
+}
+
+.day-strip li.selected {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+
+.day-strip button,
+.day-strip button:hover {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  transform: none;
+  cursor: grab;
+}
+
+.day-strip img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.day-photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 8px;
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addPhoto, fromPlan, moveSpread, removePhoto, removeSpread, replacePhoto, toPlan } from './album.ts'
+import { addPhoto, fromPlan, moveSpread, removePhoto, removeSpread, replacePhoto, sortByDay, toPlan } from './album.ts'
 
 const known = new Set(['photo_1', 'photo_2', 'photo_3', 'photo_4', 'photo_5', 'photo_6'])
 const plan = {
@@ -46,5 +46,31 @@ describe('album editing', () => {
     expect(toPlan(moved).spreads.map((s) => s.layout)).toEqual(['trio', 'pair'])
     expect(moveSpread(moved, moved[0].key, -1)).toBe(moved)
     expect(toPlan(removeSpread(album, album[0].key)).spreads).toHaveLength(1)
+  })
+})
+
+describe('sortByDay', () => {
+  it('puts photos in day order, keeps spread sizes and leaves unranked photos after their planned neighbour', () => {
+    const album = fromPlan(
+      {
+        spreads: [
+          { layout: 'pair', photo_ids: ['photo_5', 'photo_1'] },
+          { layout: 'trio', photo_ids: ['photo_9', 'photo_3', 'photo_2'] },
+        ],
+      },
+      new Set(['photo_1', 'photo_2', 'photo_3', 'photo_5', 'photo_9']),
+    )
+    const rank = new Map([
+      ['photo_1', 0],
+      ['photo_2', 1],
+      ['photo_3', 2],
+      ['photo_5', 3],
+    ])
+    const sorted = sortByDay(album, rank)
+    expect(sorted.map((s) => [s.layout, s.photoIds])).toEqual([
+      ['pair', ['photo_1', 'photo_9']],
+      ['trio', ['photo_2', 'photo_3', 'photo_5']],
+    ])
+    expect(sorted.map((s) => s.key)).toEqual(album.map((s) => s.key))
   })
 })

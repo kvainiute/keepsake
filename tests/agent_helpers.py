@@ -7,7 +7,15 @@ from server.db import _session_factory
 from server.models import AuthSession, Entitlement, User
 from server.routers import agent
 
-SUMMARY = {"photos": 160, "people": {"P3": 120, "P7": 40}, "scenes": {"ceremony": 50, "dancing": 30}}
+SUMMARY = {
+    "photos": 160,
+    "people": {"P3": 120, "P7": 40},
+    "scenes": {"ceremony": 50, "dancing": 30},
+    "parts": [
+        {"part": 1, "photos": 60, "scenes": {"ceremony": 40}},
+        {"part": 2, "photos": 100, "scenes": {}},
+    ],
+}
 
 
 def sign_in(client, monkeypatch, credits: int | None = 1, email: str = "agent@example.com") -> str:
@@ -58,7 +66,9 @@ class ScriptedModel:
 
 
 def search(call_id: str = "toolu_1") -> dict[str, Any]:
-    return tool_use(call_id, "search_photos", {"scene": "ceremony", "person_ids": ["P3"], "limit": 50})
+    return tool_use(
+        call_id, "search_photos", {"part": 1, "scene": "ceremony", "person_ids": ["P3"], "limit": 50}
+    )
 
 
 def submit(*spreads: tuple[str, list[str]], call_id: str = "toolu_s") -> dict[str, Any]:

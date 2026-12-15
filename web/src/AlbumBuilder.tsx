@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import './album/album.css'
 import { AgentError, type Resume, runAgent, type StartRunRequest, type ToolCall } from './agent/client.ts'
-import { composeInstruction, prepareInstruction } from './agent/instruction.ts'
+import { composeInstruction, type NamedPart, prepareInstruction } from './agent/instruction.ts'
 import { browserTools, librarySummary } from './agent/tools.ts'
 import {
   addPhoto,
   fromPlan,
+  sortByDay,
   moveSpread,
   removePhoto,
   removeSpread,
@@ -16,6 +17,7 @@ import {
 } from './album/album.ts'
 import type { ExportProgress } from './album/export.ts'
 import { listPhotoPeople } from './appearance/storage.ts'
+import { dayIndex, loadDay } from './day/storage.ts'
 import { startCheckout } from './checkout.ts'
 import Drawer from './Drawer.tsx'
 import PersonPicker from './PersonPicker.tsx'
@@ -61,7 +63,15 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
   const [exported, setExported] = useState<Exported | null>(null)
   const [exportError, setExportError] = useState('')
   const [originals, setOriginals] = useState(0)
+  const [namedParts, setNamedParts] = useState<NamedPart[]>([])
   const thumb = useThumbUrls(db)
+
+  useEffect(() => {
+    void loadDay(db).then((day) => {
+      let number = 0
+      setNamedParts(day.parts.map((p) => ({ label: p.label, number: p.skipped ? null : ++number })).filter((p) => p.label.trim()))
+    })
+  }, [db, revision])
 
   useEffect(() => {
     void Promise.all([listPeople(db), listPhotoPeople(db)]).then(([list, records]) => {
@@ -88,7 +98,7 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
   }
 
   const named = useMemo(() => people.filter((p) => p.name.trim()).map((p) => ({ id: p.id, name: p.name })), [people])
-  const prepared = useMemo(() => prepareInstruction(request, named), [request, named])
+  const prepared = useMemo(() => prepareInstruction(request, named, namedParts), [request, named, namedParts])
   const nameOf = (id: string) => people.find((p) => p.id === id)?.name.trim() || id
   const running = phase.kind === 'preparing' || phase.kind === 'running'
   const instruction = composeInstruction(picked, prepared.text)
@@ -116,7 +126,7 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
         setPhase({ kind: 'error', status: 0, resume: null })
         return
       }
-      setAlbum(fromPlan(final.album_plan, known))
+      setAlbum(sortByDay(fromPlan(final.album_plan, known), (await dayIndex(db)).rank))
       setExported(null)
       setPhase({ kind: 'idle' })
     } catch (err) {

@@ -294,6 +294,9 @@ def test_pseudonymous_instruction_is_accepted(https_client, monkeypatch, model, 
         {"photos": 3, "files": ["IMG_0001.jpg"]},
         {"photos": 3, "thumb": "data:image/png;base64,AAAA"},
         {"people": {"P3": 3}},
+        {"photos": 3, "parts": [{"part": 1, "photos": 3, "label": "Anna getting ready"}]},
+        {"photos": 3, "parts": [{"part": 0, "photos": 3}]},
+        {"photos": 3, "parts": [{"part": 1, "photos": 3, "scenes": {"anna smith": 3}}]},
     ],
 )
 def test_library_summary_that_is_not_pseudonymous_is_rejected(https_client, monkeypatch, model, summary):
@@ -316,6 +319,7 @@ def test_library_summary_that_is_not_pseudonymous_is_rejected(https_client, monk
         ({"photos": [{"id": "photo_1", "sharpness": 0.9}]}, True),
         ({"photos": [{"id": "photo_1", "order": 0}]}, False),
         ({"total": 1, "photos": [{"id": "photo_1", "order": "2026-06-14T15:02"}]}, False),
+        ({"total": 1, "photos": [{"id": "photo_1", "part": "Getting ready"}]}, False),
     ],
 )
 def test_tool_result_that_is_not_pseudonymous_is_rejected(https_client, monkeypatch, model, content):

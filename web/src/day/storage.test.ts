@@ -1,0 +1,132 @@
+import 'fake-indexeddb/auto'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { addPhoto, clearLibrary, openLibrary } from '../library/storage.ts'
+import {
+  loadDay,
+  mergeWithNext,
+  movePart,
+  movePhotoToPart,
+  refreshDay,
+  regroupDay,
+  renamePart,
+  setPartSkipped,
+  splitPartAt,
+} from './storage.ts'
+
+let dbName = ''
+let n = 0
+beforeEach(() => {
+  dbName = `test-day-${++n}`
+})
+
+async function add(db: IDBDatabase, i: number, time: string, timeSource: 'camera' | 'file' = 'camera') {
+  return addPhoto(db, {
+    contentHash: `hash-${i}`,
+    takenAt: `2024-06-01T${time}:00`,
+    timeSource,
+    width: 4000,
+    height: 3000,
+    thumb: new Uint8Array([0xff, 0xd8, i, 0xff, 0xd9]).buffer,
+    thumbWidth: 512,
+    thumbHeight: 384,
+  })
+}
+
+async function wedding() {
+  const db = await openLibrary(dbName)
+  const times = ['10:00', '10:02', '10:04', '13:00', '13:01', '13:02', '18:00', '18:01', '18:02']
+  for (const [i, t] of times.entries()) await add(db, i, t)
+  return db
+}
+
+const ids = (day: Awaited<ReturnType<typeof loadDay>>) => day.parts.map((p) => p.photoIds)
+
+describe('parts of the day', () => {
+  it('groups the library by camera time on first use', async () => {
+    const db = await wedding()
+    const day = await refreshDay(db)
+    expect(day.timed).toBe(true)
+    expect(ids(day)).toEqual([
+      ['photo_1', 'photo_2', 'photo_3'],
+      ['photo_4', 'photo_5', 'photo_6'],
+      ['photo_7', 'photo_8', 'photo_9'],
+    ])
+    expect(day.parts.map((p) => [p.label, p.skipped])).toEqual([
+      ['', false],
+      ['', false],
+      ['', false],
+    ])
+    db.close()
+  })
+
+  it('keeps edits when photos are added and places the new ones', async () => {
+    const db = await wedding()
+    const [first, second] = (await refreshDay(db)).parts
+    await renamePart(db, second.id, 'Ceremony')
+    await movePhotoToPart(db, 'photo_3', second.id)
+    await add(db, 20, '13:05')
+    await add(db, 21, '09:00', 'file')
+
+    const day = await refreshDay(db)
+    expect(ids(day)).toEqual([
+      ['photo_1', 'photo_2'],
+      ['photo_3', 'photo_4', 'photo_5', 'photo_6', 'photo_10'],
+      ['photo_7', 'photo_8', 'photo_9', 'photo_11'],
+    ])
+    expect(day.parts[0].id).toBe(first.id)
+    expect(day.parts[1].label).toBe('Ceremony')
+    db.close()
+  })
+
+  it('reorders, skips, merges and splits parts', async () => {
+    const db = await wedding()
+    const [a, b, c] = (await refreshDay(db)).parts
+    await movePart(db, c.id, -1)
+    await setPartSkipped(db, b.id, true)
+    let day = await loadDay(db)
+    expect(day.parts.map((p) => [p.id, p.skipped])).toEqual([
+      [a.id, false],
+      [c.id, false],
+      [b.id, true],
+    ])
+
+    await mergeWithNext(db, a.id)
+    day = await loadDay(db)
+    expect(ids(day)).toEqual([
+      ['photo_1', 'photo_2', 'photo_3', 'photo_7', 'photo_8', 'photo_9'],
+      ['photo_4', 'photo_5', 'photo_6'],
+    ])
+
+    await splitPartAt(db, 'photo_7')
+    day = await loadDay(db)
+    expect(ids(day)).toEqual([
+      ['photo_1', 'photo_2', 'photo_3'],
+      ['photo_7', 'photo_8', 'photo_9'],
+      ['photo_4', 'photo_5', 'photo_6'],
+    ])
+    expect(day.parts[2].skipped).toBe(true)
+    expect(new Set(day.parts.map((p) => p.id)).size).toBe(3)
+    db.close()
+  })
+
+  it('starts over on regroup and is emptied with the library', async () => {
+    const db = await wedding()
+    const [a] = (await refreshDay(db)).parts
+    await renamePart(db, a.id, 'Getting ready')
+    const day = await regroupDay(db)
+    expect(day.parts.map((p) => p.label)).toEqual(['', '', ''])
+    await clearLibrary(db)
+    expect((await loadDay(db)).parts).toEqual([])
+    db.close()
+  })
+
+  it('says when no photo has a camera time', async () => {
+    const db = await openLibrary(dbName)
+    await add(db, 1, '10:00', 'file')
+    await add(db, 2, '11:00', 'file')
+    const day = await refreshDay(db)
+    expect(day.timed).toBe(false)
+    expect(ids(day)).toEqual([['photo_1', 'photo_2']])
+    db.close()
+  })
+})

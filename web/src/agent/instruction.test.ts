@@ -174,6 +174,24 @@ describe('prepareInstruction', () => {
   })
 })
 
+describe('prepareInstruction with named parts of the day', () => {
+  const parts = [
+    { label: "Anna's hen do", number: 1 },
+    { label: 'Ceremony', number: 2 },
+    { label: 'Ceremony rehearsal', number: null },
+  ]
+
+  it('sends part numbers instead of the names the user gave the parts', () => {
+    const out = prepareInstruction("skip anna's hen do, lots of ceremony, nothing from the ceremony rehearsal", people, parts)
+    expect(out.text).toBe('skip part 1, lots of part 2, nothing from the skipped part')
+    expect(leaks(out.text, ["hen do", 'rehearsal', 'anna'])).toEqual([])
+  })
+
+  it('leaves words that only contain a label alone', () => {
+    expect(prepareInstruction('ceremonyless photos', people, parts).text).toBe('ceremonyless photos')
+  })
+})
+
 describe('composeInstruction', () => {
   it('puts picked people first as ids, once each', () => {
     expect(composeInstruction(['P3', 'P7', 'P3'], '40 photos, skip dancing')).toBe('people: P3, P7. 40 photos, skip dancing')

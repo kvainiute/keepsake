@@ -169,7 +169,7 @@ describe('photo↔person storage', () => {
     old.close()
 
     const db = await openLibrary(dbName)
-    expect(db.version).toBe(7)
+    expect(db.version).toBe(8)
     expect([...db.objectStoreNames]).toContain('largeImages')
     expect([...db.objectStoreNames]).toEqual(expect.arrayContaining(['bodies', 'appearanceScans', 'photoPeople']))
     expect(await summary(db)).toEqual(['photo_1 P1 face confirmed'])
