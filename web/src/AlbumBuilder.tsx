@@ -7,6 +7,7 @@ import {
   addPage,
   addPhoto,
   dropNearDuplicates,
+  fillPages,
   fromPlan,
   movePage,
   movePhotoToPage,
@@ -133,6 +134,7 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
   const [namedParts, setNamedParts] = useState<NamedPart[]>([])
   const [partOf, setPartOf] = useState<Map<string, string>>(new Map())
   const [drag, setDrag] = useState<Drag | null>(null)
+  const [selected, setSelected] = useState<string | null>(null)
   const thumb = useThumbUrls(db)
   const ratios = useMemo(() => new Map(photos.map((p) => [p.id, p.thumbWidth / p.thumbHeight || 1.5])), [photos])
   const ratioOf = (id: string) => ratios.get(id) ?? 1.5
@@ -215,8 +217,9 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
         setPhase({ kind: 'error', status: 0, resume: null })
         return
       }
-      const { rank } = await dayIndex(db)
-      const planned = dropNearDuplicates(sortByDay(fromPlan(final.album_plan, known), rank), await loadSameShot(db, rank))
+      const { rank, number } = await dayIndex(db)
+      const sorted = sortByDay(fromPlan(final.album_plan, known), rank, number)
+      const planned = fillPages(dropNearDuplicates(sorted, await loadSameShot(db, rank)), sorted.length)
       setAlbum(splitOverflow(planned, (ids) => placePrints(page, printsOf(ids), {}).fits))
       setSetup((st) => ({ ...st, placed: {} }))
       setPhase({ kind: 'idle' })
@@ -256,19 +259,20 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
   const handPlaced = (ids: string[]) => ids.some((id) => setup.placed[id])
 
   // The first print moved by hand fixes every print on its page where it is.
-  const placeOnPage = (i: number, id: string, x: number, y: number) => {
+  const placeOnPage = (i: number, id: string, x: number, y: number, layer: 'front' | 'back' = 'front') => {
     if (!album) return
     const s = album[i]
     const box = layouts[i].boxes[s.photoIds.indexOf(id)]
     setSetup((st) => {
       const placed = { ...st.placed }
       const top = Math.max(0, ...s.photoIds.map((q) => placed[q]?.z ?? 0))
+      const bottom = Math.min(0, ...s.photoIds.map((q) => placed[q]?.z ?? 0))
       s.photoIds.forEach((q, k) => {
         if (!placed[q]) placed[q] = { x: layouts[i].boxes[k].x, y: layouts[i].boxes[k].y, z: 0 }
       })
       const width = box?.width ?? 0
       const height = box?.height ?? 0
-      placed[id] = { x: Math.min(Math.max(0, x), page.width - width), y: Math.min(Math.max(0, y), page.height - height), z: top + 1 }
+      placed[id] = { x: Math.min(Math.max(0, x), page.width - width), y: Math.min(Math.max(0, y), page.height - height), z: layer === 'front' ? top + 1 : bottom - 1 }
       return { ...st, placed }
     })
   }
@@ -285,7 +289,11 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
   }
 
   const finishDrag = (d: Drag, x: number, y: number) => {
-    if (!album || !d.moved) return
+    if (!album) return
+    if (!d.moved) {
+      setSelected(d.id)
+      return
+    }
     const target = d.overKey ?? d.fromKey
     if (target === d.fromKey) {
       const i = album.findIndex((p) => p.key === d.fromKey)
@@ -493,7 +501,7 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
           )}
           <AlbumNote unnamed={rows().filter((r) => !r.fileName).length} error={exportError} />
           <p className="hint album-note">
-            Drag a print anywhere on its page, over others too, or onto another page. The photo list and hand-over file include your original file and
+            Click a print to change its size, swap or remove it. Drag it anywhere on its page, over others too, or onto another page. The photo list and hand-over file include your original file and
             folder names.
           </p>
           <ol className={setup.bothSides ? 'spreads facing' : 'spreads'}>
@@ -527,7 +535,8 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
                               key={id}
                               tabIndex={0}
                               aria-label={`Print ${number}. Drag to move it, or use the arrow keys.`}
-                              className={drag?.id === id && drag.moved ? 'dragging' : undefined}
+                              className={[drag?.id === id && drag.moved && 'dragging', selected === id && 'selected'].filter(Boolean).join(' ') || undefined}
+                              onFocus={() => setSelected(id)}
                               style={{
                                 left: `${(r.x / page.width) * 100}%`,
                                 top: `${(r.y / page.height) * 100}%`,
@@ -574,6 +583,7 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
                               onKeyDown={(e) => {
                                 const step = e.shiftKey ? 2 : 0.5
                                 const move = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key]
+                                if (e.key === 'Escape') setSelected(null)
                                 if (!move || e.target !== e.currentTarget) return
                                 e.preventDefault()
                                 placeOnPage(i, id, r.x + move[0], r.y + move[1])
@@ -593,34 +603,49 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
                                   alt={`${id}${presence.get(id)?.length ? `, ${presence.get(id)?.map(nameOf).join(', ')}` : ''}`}
                                 />
                               )}
-                              <div className="print-tools">
-                                <Dropdown
-                                  variant="chip"
-                                  label={`Print size for photo ${number}`}
-                                  value={sizeOf(id).id}
-                                  width={170}
-                                  options={PRINT_SIZES.map((p) => ({ id: p.id, name: sizeLabel(p) }))}
-                                  onPick={(size) => setSizes([id], size)}
-                                />
-                              </div>
-                              <div className="spread-photo-actions">
-                                <button type="button" className="icon-button" aria-label={`Swap photo ${number}`} title="Swap" onClick={() => setChoosing({ key: s.key, photoId: id })}>
-                                  <Icon name="swap" />
-                                </button>
-                                <button
-                                  type="button"
-                                  className="icon-button"
-                                  aria-label={`Remove photo ${number}`}
-                                  title="Remove"
-                                  onClick={() => editWithUndo(`Photo ${number} removed`, (a) => removePhoto(a, s.key, id))}
-                                >
-                                  <Icon name="close" />
-                                </button>
-                              </div>
                             </figure>
                           )
                         })}
                       </div>
+                      {selected && s.photoIds.includes(selected) && (() => {
+                        const k = s.photoIds.indexOf(selected)
+                        const number = firstNumber[i] + k
+                        const r = layouts[i].boxes[k]
+                        return (
+                          <div className="print-toolbar" role="toolbar" aria-label={`Print ${number}`}>
+                            <span className="print-toolbar-title">Print {number}</span>
+                            <Dropdown
+                              label={`Print size for photo ${number}`}
+                              value={sizeOf(selected).id}
+                              width={170}
+                              options={PRINT_SIZES.map((p) => ({ id: p.id, name: sizeLabel(p) }))}
+                              onPick={(size) => setSizes([selected], size)}
+                            />
+                            <button type="button" className="small ghost" onClick={() => setChoosing({ key: s.key, photoId: selected })}>
+                              <Icon name="swap" /> Swap
+                            </button>
+                            <button type="button" className="small ghost" title="Bring to front" onClick={() => placeOnPage(i, selected, r.x, r.y, 'front')}>
+                              Front
+                            </button>
+                            <button type="button" className="small ghost" title="Send to back" onClick={() => placeOnPage(i, selected, r.x, r.y, 'back')}>
+                              Back
+                            </button>
+                            <button
+                              type="button"
+                              className="small ghost"
+                              onClick={() => {
+                                editWithUndo(`Photo ${number} removed`, (a) => removePhoto(a, s.key, selected))
+                                setSelected(null)
+                              }}
+                            >
+                              Remove
+                            </button>
+                            <button type="button" className="icon-button" aria-label="Done" title="Done" onClick={() => setSelected(null)}>
+                              <Icon name="close" />
+                            </button>
+                          </div>
+                        )
+                      })()}
                       <div className="spread-meta">
                         <span className="spread-title">
                           Page {i + 1}

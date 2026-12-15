@@ -163,13 +163,16 @@ person rather than assuming you saw everything.
 
 The request gives the user's physical album: how many pages it has and how many prints fit on a page. \
 Fill every page, using up to that many photos per page, unless the library or the user's instruction \
-calls for fewer photos. Arrange pages by part, then by order (the photo's position in the day by \
-camera time); a page may hold photos from neighbouring parts. Photos without an order have no reliable \
+calls for fewer photos; when you have fewer photos than pages, search for more. Arrange pages by part, \
+then by order (the photo's position in the day by camera time); a page may hold photos from \
+neighbouring parts. When the user's instruction gives the order of events and it differs from the \
+order of the parts, follow the user's order of parts. Photos without an order have no reliable \
 time: keep them within their part.
 
 When the album is ready, call {SUBMIT_TOOL}. Rules for the plan:
 - Use only photo ids that a tool returned in this conversation, each at most once.
-- Pages in the order they appear, at most the album's page count, each with 1 to photos_per_page photos.
+- Pages in the order they appear, exactly the album's page count once the tools have returned that \
+  many photos, each with 1 to photos_per_page photos.
 If the server rejects a plan it tells you why; fix those problems and submit again.
 
 Follow the user's instruction about who, how many photos, and what to leave out. Every reply must \

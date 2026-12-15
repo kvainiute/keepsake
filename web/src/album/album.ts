@@ -25,17 +25,26 @@ export function fromPlan(plan: SavedPlan, known: Set<string>): Page[] {
     .map(page)
 }
 
-// Puts the album's photos in day order and refills the same sequence of pages. A photo outside the
-// day's parts stays right after the photo the plan put before it.
-export function sortByDay(album: Page[], rank: Map<string, number>): Page[] {
+// Keeps the parts of the day in the order the plan gives them (it may follow the user's own order
+// of events), puts each part's photos in camera order and refills the same sequence of pages. A photo
+// outside the day's parts stays right after the photo the plan put before it.
+export function sortByDay(album: Page[], rank: Map<string, number>, partOf: Map<string, number>): Page[] {
   const planned = album.flatMap((s) => s.photoIds)
-  let last = -1
-  const keyed = planned.map((id, i) => {
-    const r = rank.get(id)
-    if (r !== undefined) last = r
-    return { id, key: r ?? last + 0.5, i }
+  const positions = new Map<number, number[]>()
+  planned.forEach((id, i) => {
+    const part = partOf.get(id)
+    if (part !== undefined) positions.set(part, [...(positions.get(part) ?? []), i])
   })
-  const sorted = keyed.sort((a, b) => a.key - b.key || a.i - b.i).map((k) => k.id)
+  const median = (xs: number[]) => xs[Math.floor((xs.length - 1) / 2)]
+  const partOrder = new Map([...positions].sort((a, b) => median(a[1]) - median(b[1]) || a[0] - b[0]).map(([part], i) => [part, i]))
+  let last: [number, number] = [-1, -1]
+  const keyed = planned.map((id, i) => {
+    const part = partOf.get(id)
+    const r = rank.get(id)
+    if (part !== undefined && r !== undefined) last = [partOrder.get(part) ?? 0, r]
+    return { id, key: part !== undefined && r !== undefined ? last : ([last[0], last[1] + 0.5] as [number, number]), i }
+  })
+  const sorted = keyed.sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1] || a.i - b.i).map((k) => k.id)
   let at = 0
   return album.map((s) => {
     const photoIds = sorted.slice(at, at + s.photoIds.length)
@@ -124,6 +133,19 @@ export function splitOverflow(album: Page[], fits: (photoIds: string[]) => boole
       current = page([])
     }
     if (!s.photoIds.length) out.push(s)
+  }
+  return out
+}
+
+// Splits the fullest pages, in order, until the album has `count` pages again or no page has two photos.
+export function fillPages(album: Page[], count: number): Page[] {
+  let out = album
+  while (out.length < count) {
+    const i = out.reduce((best, s, k) => (s.photoIds.length > out[best].photoIds.length ? k : best), 0)
+    const s = out[i]
+    if (!s || s.photoIds.length < 2) break
+    const half = Math.ceil(s.photoIds.length / 2)
+    out = [...out.slice(0, i), { ...s, photoIds: s.photoIds.slice(0, half) }, page(s.photoIds.slice(half)), ...out.slice(i + 1)]
   }
   return out
 }

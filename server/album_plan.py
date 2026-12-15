@@ -68,6 +68,11 @@ def check_plan(raw: Any, known_ids: set[str], album: AlbumSpec) -> tuple[AlbumPl
         errors.append("pages: the album needs at least one page")
     if len(plan.pages) > album.pages:
         errors.append(f"pages: the album has {album.pages} pages, got {len(plan.pages)}")
+    elif plan.pages and len(plan.pages) < album.pages <= len(known_ids):
+        errors.append(
+            f"pages: the album has {album.pages} pages, got {len(plan.pages)}; fill every page, "
+            "searching for more photos if needed"
+        )
 
     seen: dict[str, int] = {}
     for i, page in enumerate(plan.pages):

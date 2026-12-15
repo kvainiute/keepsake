@@ -3,6 +3,7 @@ import {
   addPage,
   addPhoto,
   dropNearDuplicates,
+  fillPages,
   fromPlan,
   movePage,
   movePhotoToPage,
@@ -95,12 +96,28 @@ describe('sortByDay', () => {
       ['photo_3', 2],
       ['photo_5', 3],
     ])
-    const sorted = sortByDay(album, rank)
+    const sorted = sortByDay(album, rank, new Map([...rank.keys()].map((id) => [id, 1])))
     expect(sorted.map((s) => s.photoIds)).toEqual([
       ['photo_1', 'photo_9'],
       ['photo_2', 'photo_3', 'photo_5'],
     ])
     expect(sorted.map((s) => s.key)).toEqual(album.map((s) => s.key))
+  })
+
+  it('keeps the order of parts the plan chose, even against the timeline', () => {
+    const album = fromPlan({ pages: [{ photo_ids: ['photo_4', 'photo_3', 'photo_1'] }, { photo_ids: ['photo_2', 'photo_5'] }] }, known)
+    const rank = new Map(['photo_1', 'photo_2', 'photo_3', 'photo_4', 'photo_5'].map((id, i) => [id, i]))
+    const partOf = new Map([
+      ['photo_1', 1],
+      ['photo_2', 1],
+      ['photo_3', 2],
+      ['photo_4', 2],
+      ['photo_5', 3],
+    ])
+    expect(ids(sortByDay(album, rank, partOf))).toEqual([
+      ['photo_3', 'photo_4', 'photo_1'],
+      ['photo_2', 'photo_5'],
+    ])
   })
 })
 
@@ -111,5 +128,14 @@ describe('splitOverflow', () => {
     expect(ids(split)).toEqual([['photo_1', 'photo_2'], ['photo_3', 'photo_4'], ['photo_5'], ['photo_6']])
     expect(split[0].key).toBe(album[0].key)
     expect(splitOverflow(album, () => true)).toEqual(album)
+  })
+})
+
+describe('fillPages', () => {
+  it('splits the fullest pages until the album has its pages back', () => {
+    const album = fromPlan(plan, known)
+    expect(ids(fillPages(album, 3))).toEqual([['photo_1', 'photo_2'], ['photo_3', 'photo_4'], ['photo_5']])
+    expect(ids(fillPages(album, 9))).toHaveLength(5)
+    expect(fillPages(album, 2)).toBe(album)
   })
 })

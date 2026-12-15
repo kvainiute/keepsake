@@ -352,9 +352,16 @@ def test_tool_error_result_is_accepted(https_client, monkeypatch, model):
 def test_plan_checks():
     known = {f"photo_{i}" for i in range(1, 400)}
     album = AlbumSpec(pages=3, photos_per_page=4)
-    ok, errors = check_plan(
-        {"pages": [{"photo_ids": ["photo_1", "photo_2", "photo_3", "photo_4"]}]}, known, album
-    )
+    one = AlbumSpec(pages=1, photos_per_page=4)
+    three = [{"photo_ids": ["photo_1", "photo_2"]}, {"photo_ids": ["photo_3"]}, {"photo_ids": ["photo_4"]}]
+    ok, errors = check_plan({"pages": three}, known, album)
+    assert ok is not None and errors == []
+
+    _, errors = check_plan({"pages": three[:1]}, known, album)
+    assert errors == [
+        "pages: the album has 3 pages, got 1; fill every page, searching for more photos if needed"
+    ]
+    ok, errors = check_plan({"pages": three[:1]}, {"photo_1", "photo_2"}, album)
     assert ok is not None and errors == []
 
     _, errors = check_plan({"pages": []}, known, album)
@@ -365,21 +372,22 @@ def test_plan_checks():
     assert errors == ["pages: the album has 3 pages, got 4"]
 
     full = [f"photo_{i}" for i in range(1, 6)]
-    _, errors = check_plan({"pages": [{"photo_ids": full}, {"photo_ids": []}]}, known, album)
+    pages = [{"photo_ids": full}, {"photo_ids": []}, {"photo_ids": ["photo_9"]}]
+    _, errors = check_plan({"pages": pages}, known, album)
     assert errors == [
         "pages.0: at most 4 photos fit a page, got 5",
         "pages.1: a page needs at least one photo",
     ]
 
-    _, errors = check_plan({"pages": [{"photo_ids": ["Jane.jpg"]}]}, known, album)
+    _, errors = check_plan({"pages": [{"photo_ids": ["Jane.jpg"]}]}, known, one)
     assert errors == ["pages.0.photo_ids.0: not a photo id (expected photo_<number>)"]
     assert "Jane" not in errors[0]
 
-    plan, errors = check_plan({"pages": [{"photo_ids": "photo_1"}], "title": "x"}, known, album)
+    plan, errors = check_plan({"pages": [{"photo_ids": "photo_1"}], "title": "x"}, known, one)
     assert plan is None
     assert {e.split(":")[0] for e in errors} == {"pages.0.photo_ids", "plan"}
 
-    _, errors = check_plan({"pages": [{"photo_ids": ["photo_1"], "Jane": 1}]}, known, album)
+    _, errors = check_plan({"pages": [{"photo_ids": ["photo_1"], "Jane": 1}]}, known, one)
     assert errors == ["pages.0: unexpected field"]
 
 
