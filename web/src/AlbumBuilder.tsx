@@ -380,7 +380,7 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
           <div className="library-bar">
             <h2>Your album</h2>
             <span className="hint">
-              {album.length} of {pageCount} pages · {usedPhotoIds(album).size} photos · {page.label}
+              {album.length > pageCount ? `${album.length} pages` : `${album.length} of ${pageCount} pages`} · {usedPhotoIds(album).size} photos · {page.label}
             </span>
           </div>
           <div className="album-actions">
@@ -412,6 +412,15 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
               </button>
             </span>
           </div>
+          {album.length > pageCount && (
+            <p className="album-note album-warning">
+              This plan has {album.length} pages but your album has {pageCount}.{' '}
+              <button type="button" className="link" onClick={() => setSetup((s) => ({ ...s, pages: album.length }))}>
+                Use {album.length} pages
+              </button>{' '}
+              or remove pages.
+            </p>
+          )}
           <AlbumNote unnamed={rows().filter((r) => !r.fileName).length} error={exportError} />
           <p className="hint album-note">
             Drag a photo onto another to swap them, or onto another page to move it. The photo list and hand-over file include your original file and

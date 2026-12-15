@@ -111,7 +111,12 @@
 }
 
 .spreads.facing .opening {
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.opening > .spread-item,
+.spreads > li {
+  min-width: 0;
 }
 
 .spreads.facing .opening.first .spread-item {
@@ -464,6 +469,7 @@ button.icon-button:hover:not(:disabled) {
 }
 
 .spread-title {
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -508,7 +514,7 @@ button.spread-empty:hover {
 
 @media (max-width: 720px) {
   .spreads.facing .opening {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 20px;
   }
 
