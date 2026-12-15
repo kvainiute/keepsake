@@ -11,7 +11,7 @@ import {
   listFaces,
   listPeople,
   mergeAll,
-  moveFace,
+  moveFaces,
   type PersonRecord,
   renamePerson,
   setPeopleHidden,
@@ -134,15 +134,8 @@ export default function People({ db, photos, revision, onChange, open: selected,
       setSelecting(true)
       if (selected) animateDrawerClosed()
     }
-    const next = new Set(picked)
-    if (e.shiftKey && anchor) {
-      const ids = visible.map((p) => p.id)
-      const [a, b] = [ids.indexOf(anchor), ids.indexOf(id)].sort((x, y) => x - y)
-      if (a >= 0) for (const x of ids.slice(a, b + 1)) next.add(x)
-      else next.add(id)
-    } else if (next.has(id)) next.delete(id)
-    else next.add(id)
-    setPicked(next)
+    const range = e.shiftKey && anchor ? spanBetween(visible.map((p) => p.id), anchor, id) : null
+    setPicked((prev) => toggled(prev, id, range))
     setAnchor(id)
   }
 
@@ -168,8 +161,10 @@ export default function People({ db, photos, revision, onChange, open: selected,
     const face = e.dataTransfer.getData(FACE_TYPE)
     if (from) merge(personId, from.split(','))
     else if (face) {
-      const owner = faces.find((f) => f.id === face)?.personId
-      void run(() => undoable(db, [personId, ...(owner ? [owner] : [])], `Moved a face to ${label(ordered, personId)}`, () => moveFace(db, face, personId)))
+      const ids = face.split(',')
+      const owners = [...new Set(faces.filter((f) => ids.includes(f.id) && f.personId).map((f) => f.personId as string))]
+      const what = ids.length === 1 ? 'a face' : `${ids.length} faces`
+      void run(() => undoable(db, [personId, ...owners.filter((o) => o !== personId)], `Moved ${what} to ${label(ordered, personId)}`, () => moveFaces(db, ids, personId)))
     }
   }
   if (people.length === 0 && !error) return null
@@ -186,7 +181,7 @@ export default function People({ db, photos, revision, onChange, open: selected,
       </div>
 
       <div className="people-tools">
-        <div className="segmented" role="tablist" aria-label="Show">
+        <div className="people-filter" role="tablist" aria-label="Show">
           {(['all', 'unnamed', 'named', 'hidden'] as const).map((f) =>
             f === 'hidden' && counts.hidden === 0 && filter !== 'hidden' ? null : (
               <button key={f} type="button" role="tab" aria-selected={filter === f} onClick={() => setFilter(f)}>
@@ -325,13 +320,14 @@ export default function People({ db, photos, revision, onChange, open: selected,
             urls={urls}
             onRename={(name) => run(() => renamePerson(db, person.id, name))}
             onMerge={(into) => merge(into, [person.id])}
-            onMove={(faceId, to) =>
-              run(() =>
-                to
-                  ? undoable(db, [person.id, to], `Moved a face to ${label(ordered, to)}`, () => moveFace(db, faceId, to))
-                  : moveFace(db, faceId, null),
+            onMove={(faceIds, to) => {
+              const what = faceIds.length === 1 ? 'a face' : `${faceIds.length} faces`
+              void run(() =>
+                undoable(db, to ? [person.id, to] : [person.id], `Moved ${what} to ${to ? label(ordered, to) : 'a new person'}`, () =>
+                  moveFaces(db, faceIds, to).then((t) => [t]),
+                ),
               )
-            }
+            }}
             onHide={(hidden) => {
               if (hidden) animateDrawerClosed()
               void run(() => undoable(db, [person.id], `${hidden ? 'Hid' : 'Showing'} ${label(ordered, person.id)}${hidden ? '' : ' again'}`, () => setPeopleHidden(db, [person.id], hidden)))
@@ -351,6 +347,19 @@ function mergeTarget(ids: string[], people: PersonRecord[], count: (id: string) 
     const named = Number(!!people.find((p) => p.id === b)?.name) - Number(!!people.find((p) => p.id === a)?.name)
     return named || count(b) - count(a)
   })[0]
+}
+
+function spanBetween(ids: string[], from: string, to: string): string[] {
+  const [a, b] = [ids.indexOf(from), ids.indexOf(to)].sort((x, y) => x - y)
+  return a >= 0 ? ids.slice(a, b + 1) : [to]
+}
+
+function toggled(set: Set<string>, id: string, range: string[] | null): Set<string> {
+  const next = new Set(set)
+  if (range) for (const x of range) next.add(x)
+  else if (next.has(id)) next.delete(id)
+  else next.add(id)
+  return next
 }
 
 const NEW_PERSON = '__new__'
@@ -390,14 +399,29 @@ type PanelProps = {
   urls: FaceUrls
   onRename: (name: string) => void
   onMerge: (into: string) => void
-  onMove: (faceId: string, to: string | null) => void
+  onMove: (faceIds: string[], to: string | null) => void
   onHide: (hidden: boolean) => void
 }
 
 function PersonPanel({ person, faces, options, photoById, urls, onRename, onMerge, onMove, onHide }: PanelProps) {
   const [name, setName] = useState(person.name)
+  const [chosen, setPicked] = useState<Set<string>>(new Set())
+  const [anchor, setAnchor] = useState<string | null>(null)
+  const picked = new Set(faces.filter((f) => chosen.has(f.id)).map((f) => f.id))
   const save = () => {
     if (name.trim() !== person.name) onRename(name)
+  }
+
+
+  function pick(e: MouseEvent, id: string) {
+    const range = e.shiftKey && anchor ? spanBetween(faces.map((f) => f.id), anchor, id) : null
+    setPicked((prev) => toggled(prev, id, range))
+    setAnchor(id)
+  }
+
+  const move = (ids: string[], to: string) => {
+    onMove(ids, to === NEW_PERSON ? null : to)
+    setPicked(new Set())
   }
 
   return (
@@ -416,31 +440,58 @@ function PersonPanel({ person, faces, options, photoById, urls, onRename, onMerg
           {person.hidden ? 'Show again' : 'Hide'}
         </button>
       </form>
+      <p className="hint face-hint">Click faces to select them, Shift-click for a range. Drag them onto a person to move them.</p>
       <ul className="face-grid">
-        {faces.map((f) => (
-          <li key={f.id}>
-            <span
-              className="face-drag"
-              draggable
-              title="Drag onto a person to move this face"
-              onDragStart={(e) => {
-                e.dataTransfer.setData(FACE_TYPE, f.id)
-                e.dataTransfer.effectAllowed = 'move'
-                faceDragImage(e)
-              }}
-            >
-              <FaceCrop face={f} photo={photoById.get(f.photoId)} urls={urls} size={96} />
-            </span>
-            <PersonPicker
-              compact
-              label="Move to…"
-              options={options}
-              action={faces.length > 1 ? { id: NEW_PERSON, label: 'New person' } : undefined}
-              onPick={(to) => onMove(f.id, to === NEW_PERSON ? null : to)}
-            />
-          </li>
-        ))}
+        {faces.map((f) => {
+          const isPicked = picked.has(f.id)
+          return (
+            <li key={f.id}>
+              <button
+                type="button"
+                className={`face-drag${isPicked ? ' is-picked' : ''}`}
+                draggable
+                aria-pressed={isPicked}
+                aria-label={`Select ${f.id}`}
+                onClick={(e) => pick(e, f.id)}
+                onDragStart={(e) => {
+                  const ids = isPicked ? [...picked] : [f.id]
+                  e.dataTransfer.setData(FACE_TYPE, ids.join(','))
+                  e.dataTransfer.effectAllowed = 'move'
+                  faceDragImage(e, ids.length)
+                }}
+              >
+                <FaceCrop face={f} photo={photoById.get(f.photoId)} urls={urls} size={96} />
+                <span className="pick-mark" aria-hidden="true">
+                  <svg viewBox="0 0 12 12" width="11" height="11">
+                    <path d="M2.5 6.5l2.3 2.2 4.7-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </span>
+              </button>
+              <PersonPicker
+                compact
+                label="Move to…"
+                options={options}
+                action={faces.length > 1 ? { id: NEW_PERSON, label: 'New person' } : undefined}
+                onPick={(to) => move(isPicked ? [...picked] : [f.id], to)}
+              />
+            </li>
+          )
+        })}
       </ul>
+      {picked.size > 0 && (
+        <div className="face-select-bar">
+          <strong>{picked.size === 1 ? '1 face' : `${picked.size} faces`}</strong>
+          <button type="button" className="link" onClick={() => setPicked(picked.size === faces.length ? new Set() : new Set(faces.map((f) => f.id)))}>
+            {picked.size === faces.length ? 'Select none' : 'Select all'}
+          </button>
+          <PersonPicker
+            label="Move to…"
+            options={options}
+            action={picked.size < faces.length ? { id: NEW_PERSON, label: 'New person' } : undefined}
+            onPick={(to) => move([...picked], to)}
+          />
+        </div>
+      )}
     </div>
   )
 }

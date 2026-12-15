@@ -103,13 +103,13 @@ export default function SortingMosaic() {
               {PEOPLE.map((person, i) => (
                 <div key={person.face} className="mosaic-row">
                   <motion.div
-                    className="person"
+                    className="mosaic-person"
                     initial={{ opacity: 0, x: -8 }}
                     animate={{ opacity: 1, x: 0 }}
                     transition={{ delay: 0.15 + i * 0.08 }}
                   >
-                    <img className="person-face" src={person.face} alt="" referrerPolicy="no-referrer" />
-                    <span className="person-count">{person.photos.length} photos</span>
+                    <img className="mosaic-person-face" src={person.face} alt="" referrerPolicy="no-referrer" />
+                    <span className="mosaic-person-count">{person.photos.length} photos</span>
                   </motion.div>
                   <div className="mosaic-strip">
                     {person.photos.map((id) => {

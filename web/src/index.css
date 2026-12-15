@@ -1410,15 +1410,15 @@ button.picker-trigger.is-compact.is-open {
   margin: 12px 0 4px;
 }
 
-.segmented {
+.people-filter {
   display: inline-flex;
   padding: 2px;
   border-radius: 9px;
   background: var(--fill);
 }
 
-.segmented button,
-.segmented button:hover {
+.people-filter button,
+.people-filter button:hover {
   min-height: 28px;
   padding: 0 12px;
   border-radius: 7px;
@@ -1428,12 +1428,12 @@ button.picker-trigger.is-compact.is-open {
   transform: none;
 }
 
-.segmented button[aria-selected='true'] {
+.people-filter button[aria-selected='true'] {
   background: var(--bg);
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
 }
 
-.segmented .count {
+.people-filter .count {
   color: var(--label-2);
   font-variant-numeric: tabular-nums;
 }
@@ -1626,4 +1626,70 @@ button.ghost kbd {
   display: flex;
   flex-direction: column;
   align-items: center;
+}
+
+.face-hint {
+  margin-top: 12px;
+  font-size: 13px;
+}
+
+.face-grid button.face-drag,
+.face-grid button.face-drag:hover {
+  position: relative;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: none;
+  transform: none;
+}
+
+.face-drag .face {
+  transition:
+    transform 0.12s ease,
+    box-shadow 0.12s ease;
+}
+
+.face-drag .pick-mark {
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.face-drag:hover .pick-mark,
+.face-drag.is-picked .pick-mark,
+.face-grid:has(.is-picked) .pick-mark {
+  opacity: 1;
+}
+
+.face-drag.is-picked .pick-mark {
+  background: var(--accent);
+  color: #fff;
+}
+
+.face-drag.is-picked .face {
+  transform: scale(0.9);
+  box-shadow:
+    0 0 0 3px var(--bg),
+    0 0 0 5px var(--accent);
+}
+
+.face-select-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 16px;
+  padding: 10px 14px;
+  border-radius: var(--radius-group);
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  box-shadow: var(--shadow-window);
+  animation: bar-rise 0.2s ease;
+}
+
+.face-select-bar strong {
+  flex: 1;
+  font: 600 14px/1.3 var(--font);
 }

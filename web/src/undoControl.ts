@@ -22,15 +22,17 @@ export function dismissUndo(id: number) {
 }
 
 // Runs a change to these people and offers to put them back as they were.
+// A change that makes new people returns their ids, so undo can remove them.
 export async function undoable(db: IDBDatabase, ids: string[], message: string, change: () => Promise<unknown>) {
   const snapshot = await snapshotPeople(db, ids)
-  await change()
+  const result = await change()
+  const created = Array.isArray(result) ? result.filter((x): x is string => typeof x === 'string' && !ids.includes(x)) : []
   await refreshSuggestions(db)
   current = {
     id: ++next,
     message,
     undo: async () => {
-      await restorePeople(db, snapshot)
+      await restorePeople(db, snapshot, created)
       await refreshSuggestions(db)
     },
   }
