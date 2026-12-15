@@ -5,8 +5,17 @@ const LOGIT_SCALE = 100
 // Defaults only: not yet tuned on real events.
 export const SCENE_MIN_PROBABILITY = 0.12
 export const MAX_SCENES_PER_PHOTO = 3
-export const SEARCH_WINDOW = 0.06
-export const SEARCH_FLOOR = 0.15
+export const SEARCH_MARGIN = 0.02
+
+// What any photo resembles. A photo matches only if the query fits it clearly better than these do,
+// which holds up where a single cut-off on raw similarity does not.
+export const NEUTRAL_PROMPTS = [
+  'a photo',
+  'a photo of people',
+  'a photo of a room',
+  'a photo of something',
+  'a blurry photo',
+]
 
 export function dot(a: Float32Array, b: Float32Array): number {
   let s = 0
@@ -31,14 +40,18 @@ export function mean(vectors: Float32Array[]): Float32Array {
 
 export type Scored = { id: string; score: number }
 
-// Photos close to the best match, best first. CLIP similarities sit in a narrow band, so a window
-// below the top score works better than a fixed cut-off.
-export function rankByText(query: Float32Array, photos: Iterable<{ id: string; vector: Float32Array }>): Scored[] {
-  const scored = [...photos].map((p) => ({ id: p.id, score: dot(query, p.vector) }))
-  scored.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
-  const best = scored[0]?.score ?? 0
-  const cut = Math.max(SEARCH_FLOOR, best - SEARCH_WINDOW)
-  return scored.filter((s) => s.score >= cut)
+// Score is how much better the query fits a photo than the best neutral caption does.
+export function rankByText(
+  query: Float32Array,
+  neutral: Float32Array[],
+  photos: Iterable<{ id: string; vector: Float32Array }>,
+  margin = SEARCH_MARGIN,
+): Scored[] {
+  const scored = [...photos].map((p) => ({
+    id: p.id,
+    score: dot(query, p.vector) - Math.max(...neutral.map((n) => dot(n, p.vector))),
+  }))
+  return scored.filter((s) => s.score > margin).sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
 }
 
 export type SceneVectors = ReadonlyMap<SceneLabel, Float32Array>

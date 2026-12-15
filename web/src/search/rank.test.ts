@@ -1,30 +1,29 @@
 import { describe, expect, it } from 'vitest'
 import { noisyCopy, randomUnit, rng } from '../faces/vectors.test-helpers.ts'
+import { normalize } from './rank.ts'
 import { centerCrop, END_OF_TEXT, MAX_TOKENS, padBatch, toClipInput } from './preprocess.ts'
-import { MAX_SCENES_PER_PHOTO, parseQuery, rankByText, SEARCH_WINDOW, type SceneVectors, sceneLabels } from './rank.ts'
+import { MAX_SCENES_PER_PHOTO, parseQuery, rankByText, type SceneVectors, sceneLabels } from './rank.ts'
 import { SCENE_LABELS } from './scenes.ts'
 
 const rand = rng(7)
 
 describe('rankByText', () => {
-  it('ranks by similarity and drops photos far below the best match', () => {
-    // Per-dimension noise adds up over 512 dims: 0.004 still leaves a cosine near 0.996.
-    const query = randomUnit(rand, 512)
-    const close = noisyCopy(query, 0.004, rand)
-    const nearer = noisyCopy(query, 0.001, rand)
-    const unrelated = randomUnit(rand, 512)
-    const ranked = rankByText(query, [
-      { id: 'photo_1', vector: close },
-      { id: 'photo_2', vector: unrelated },
-      { id: 'photo_3', vector: nearer },
+  const query = randomUnit(rand, 512)
+  const neutral = [randomUnit(rand, 512)]
+  const mix = (a: Float32Array, b: Float32Array, wa: number) => normalize(Array.from(a, (v, i) => wa * v + (1 - wa) * b[i]))
+
+  it('keeps only photos the query fits clearly better than a neutral caption, best first', () => {
+    const ranked = rankByText(query, neutral, [
+      { id: 'photo_1', vector: mix(query, neutral[0], 0.6) },
+      { id: 'photo_2', vector: neutral[0] },
+      { id: 'photo_3', vector: mix(query, neutral[0], 0.8) },
+      { id: 'photo_4', vector: mix(neutral[0], randomUnit(rand, 512), 0.7) },
     ])
     expect(ranked.map((r) => r.id)).toEqual(['photo_3', 'photo_1'])
-    expect(ranked[0].score - ranked[1].score).toBeLessThan(SEARCH_WINDOW)
   })
 
-  it('returns nothing when no photo is close enough to the text', () => {
-    const query = randomUnit(rand, 512)
-    expect(rankByText(query, [{ id: 'photo_1', vector: randomUnit(rand, 512) }])).toEqual([])
+  it('returns nothing when no photo fits the query', () => {
+    expect(rankByText(query, neutral, [{ id: 'photo_1', vector: mix(neutral[0], randomUnit(rand, 512), 0.7) }])).toEqual([])
   })
 })
 

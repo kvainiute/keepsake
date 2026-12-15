@@ -4,6 +4,7 @@ import { noisyCopy, randomUnit, rng } from '../faces/vectors.test-helpers.ts'
 import { addPhoto, clearLibrary, done, openLibrary } from '../library/storage.ts'
 import { type EmbedImage, type EmbedTexts, embedLibrary } from './clip.ts'
 import { CLIP_MODEL } from './protocol.ts'
+import { NEUTRAL_PROMPTS, normalize } from './rank.ts'
 import { SCENE_LABELS, type SceneLabel, scenePrompts } from './scenes.ts'
 import { runSearchPhotosTool, sceneSummary, searchPhotos, ToolInputError } from './search.ts'
 import { listEmbeddings, saveEmbedding, unembeddedPhotoIds } from './storage.ts'
@@ -18,6 +19,9 @@ const rand = rng(11)
 const sceneBase = new Map(SCENE_LABELS.map((l) => [l, randomUnit(rand, 512)]))
 const textVectors = new Map<string, Float32Array>()
 for (const label of SCENE_LABELS) for (const p of scenePrompts(label)) textVectors.set(p, sceneBase.get(label) as Float32Array)
+// Every photo also looks like "a photo", as real ones do; the query has to beat that.
+const anyPhoto = randomUnit(rand, 512)
+for (const p of NEUTRAL_PROMPTS) textVectors.set(p, anyPhoto)
 
 // Generated vectors stand in for CLIP: every prompt for a scene maps to that scene's vector.
 function fakeEmbedTexts(): EmbedTexts & { calls: string[][] } {
@@ -29,7 +33,10 @@ function fakeEmbedTexts(): EmbedTexts & { calls: string[][] } {
   return Object.assign(fn, { calls })
 }
 
-const near = (label: SceneLabel) => noisyCopy(sceneBase.get(label) as Float32Array, 0.02, rand)
+const near = (label: SceneLabel) => {
+  const scene = noisyCopy(sceneBase.get(label) as Float32Array, 0.02, rand)
+  return normalize(Array.from(scene, (v, i) => 0.8 * v + 0.6 * anyPhoto[i]))
+}
 
 async function library(count: number) {
   const db = await openLibrary(dbName)
@@ -142,12 +149,13 @@ describe('searchPhotos', () => {
     ])
   })
 
-  it('embeds the scene prompts once per text model', async () => {
+  it('embeds the scene and neutral prompts once per text model', async () => {
     const db = await wedding()
     const embed = fakeEmbedTexts()
     await searchPhotos(db, embed, 'rings')
     await searchPhotos(db, embed, 'cake')
-    expect(embed.calls.filter((c) => c.length > 1)).toHaveLength(1)
+    expect(embed.calls.filter((c) => c.includes(scenePrompts('rings')[1]))).toHaveLength(1)
+    expect(embed.calls.filter((c) => c.includes(NEUTRAL_PROMPTS[0]))).toHaveLength(1)
   })
 
   it('answers the agent tool with ids and known scene labels only', async () => {

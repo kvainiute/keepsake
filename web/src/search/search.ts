@@ -1,7 +1,7 @@
 import { listPhotoPeople } from '../appearance/storage.ts'
 import { listPeople } from '../faces/storage.ts'
 import { listPhotos } from '../library/storage.ts'
-import { type EmbedTexts, sceneVectors } from './clip.ts'
+import { type EmbedTexts, neutralVectors, sceneVectors } from './clip.ts'
 import { rankByText, type SceneVectors, sceneLabels } from './rank.ts'
 import { SCENE_LABELS, type SceneLabel } from './scenes.ts'
 import { listEmbeddings } from './storage.ts'
@@ -75,11 +75,11 @@ export async function searchPhotos(
       .slice(0, limit)
       .map((id) => toHit(index, id, null))
   }
-  const [vector] = await embedTexts([`a photo of ${query}`])
+  const [[vector], neutral] = await Promise.all([embedTexts([`a photo of ${query}`]), neutralVectors(embedTexts)])
   const candidates = [...index.vectors]
     .filter(([id]) => withEveryone(index, id, personIds))
     .map(([id, v]) => ({ id, vector: v }))
-  return rankByText(vector, candidates)
+  return rankByText(vector, neutral, candidates)
     .slice(0, limit)
     .map((s) => toHit(index, s.id, s.score))
 }

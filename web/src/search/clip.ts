@@ -1,7 +1,7 @@
 import { getThumb } from '../library/storage.ts'
 import { type DownloadMessage, isDownloadMessage } from '../modelDownload.ts'
 import type { ClipRequest, ClipResponse } from './protocol.ts'
-import { mean, type SceneVectors } from './rank.ts'
+import { mean, NEUTRAL_PROMPTS, type SceneVectors } from './rank.ts'
 import { SCENE_LABELS, scenePrompts } from './scenes.ts'
 import { saveEmbedding, unembeddedPhotoIds } from './storage.ts'
 
@@ -79,6 +79,18 @@ export function sceneVectors(embedTexts: EmbedTexts): Promise<SceneVectors> {
     })()
     cached.catch(() => sceneCache.delete(embedTexts))
     sceneCache.set(embedTexts, cached)
+  }
+  return cached
+}
+
+const neutralCache = new WeakMap<EmbedTexts, Promise<Float32Array[]>>()
+
+export function neutralVectors(embedTexts: EmbedTexts): Promise<Float32Array[]> {
+  let cached = neutralCache.get(embedTexts)
+  if (!cached) {
+    cached = embedTexts(NEUTRAL_PROMPTS)
+    cached.catch(() => neutralCache.delete(embedTexts))
+    neutralCache.set(embedTexts, cached)
   }
   return cached
 }
