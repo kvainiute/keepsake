@@ -3,6 +3,7 @@ export type DayPhoto = { id: string; time: number | null }
 export type Visual = {
   similarity: (a: string, b: string) => number | null
   sameScene: number
+  sameShot?: number
 }
 
 export type DayOptions = { longGapMs?: number; shortGapMs?: number; minPart?: number; window?: number; maxParts?: number }

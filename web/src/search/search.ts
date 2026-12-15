@@ -1,5 +1,6 @@
 import { listPhotoPeople } from '../appearance/storage.ts'
 import { listPeople } from '../faces/storage.ts'
+import { distinct, loadSameShot } from '../day/duplicates.ts'
 import { dayIndex } from '../day/storage.ts'
 import { listPhotos } from '../library/storage.ts'
 import { type EmbedTexts, neutralVectors, sceneVectors } from './clip.ts'
@@ -151,6 +152,7 @@ export async function runSearchPhotosTool(
     })
     ids = scored.sort((a, b) => b.p - a.p).map((s) => s.id)
   }
+  ids = distinct(ids, await loadSameShot(db, day.rank))
   return {
     total: ids.length,
     photos: ids.slice(0, limit).map((id) => {

@@ -16,6 +16,8 @@ const TIMED_KEY = 'dayPartsTimed'
 const NEXT_PART_KEY = 'nextPartNumber'
 const CLIP_SAME_SCENE = 0.78
 const SIGNATURE_SAME_SCENE = 0.85
+const CLIP_SAME_SHOT = 0.94
+const SIGNATURE_SAME_SHOT = 0.96
 
 export function cameraTime(photo: PhotoRecord): number | null {
   return photo.timeSource === 'camera' ? takenAtMs(photo.takenAt) : null
@@ -33,6 +35,7 @@ export async function loadVisual(db: IDBDatabase, photoCount: number): Promise<V
         return va && vb ? dot(va, vb) : null
       },
       sameScene: CLIP_SAME_SCENE,
+      sameShot: CLIP_SAME_SHOT,
     }
   }
   const tx = db.transaction('appearanceScans', 'readonly')
@@ -50,6 +53,7 @@ export async function loadVisual(db: IDBDatabase, photoCount: number): Promise<V
       return sa && sb ? signatureSimilarity(sa, sb).color : null
     },
     sameScene: SIGNATURE_SAME_SCENE,
+    sameShot: SIGNATURE_SAME_SHOT,
   }
 }
 

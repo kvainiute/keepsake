@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { addPhoto, fromPlan, moveSpread, removePhoto, removeSpread, replacePhoto, sortByDay, toPlan } from './album.ts'
+import {
+  addPhoto,
+  dropNearDuplicates,
+  fromPlan,
+  movePhotoToSpread,
+  moveSpread,
+  removePhoto,
+  removeSpread,
+  replacePhoto,
+  sortByDay,
+  swapPhotos,
+  toPlan,
+} from './album.ts'
 
 const known = new Set(['photo_1', 'photo_2', 'photo_3', 'photo_4', 'photo_5', 'photo_6'])
 const plan = {
@@ -25,6 +37,30 @@ describe('album editing', () => {
     album = removePhoto(album, album[0].key, 'photo_1')
     album = removePhoto(album, album[0].key, 'photo_2')
     expect(toPlan(album).spreads).toHaveLength(1)
+  })
+
+  it('swaps two placed photos and moves a photo into a spread with room', () => {
+    let album = fromPlan(plan, known)
+    album = swapPhotos(album, 'photo_1', 'photo_4')
+    expect(toPlan(album).spreads.map((s) => s.photo_ids)).toEqual([
+      ['photo_4', 'photo_2'],
+      ['photo_3', 'photo_1', 'photo_5'],
+    ])
+    album = movePhotoToSpread(album, 'photo_3', album[0].key)
+    expect(toPlan(album).spreads).toEqual([
+      { layout: 'trio', photo_ids: ['photo_4', 'photo_2', 'photo_3'] },
+      { layout: 'pair', photo_ids: ['photo_1', 'photo_5'] },
+    ])
+    expect(movePhotoToSpread(album, 'photo_1', album[0].key)).toHaveLength(2)
+  })
+
+  it('drops near-identical photos after the first and spreads left empty', () => {
+    const burst = new Set(['photo_1', 'photo_2', 'photo_3'])
+    const album = dropNearDuplicates(fromPlan(plan, known), (a, b) => burst.has(a) && burst.has(b))
+    expect(toPlan(album).spreads).toEqual([
+      { layout: 'full', photo_ids: ['photo_1'] },
+      { layout: 'pair', photo_ids: ['photo_4', 'photo_5'] },
+    ])
   })
 
   it('swaps in an unused photo only', () => {

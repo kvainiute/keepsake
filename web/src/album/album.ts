@@ -69,6 +69,33 @@ export function addPhoto(album: Spread[], key: number, photoId: string): Spread[
   )
 }
 
+export function swapPhotos(album: Spread[], a: string, b: string): Spread[] {
+  if (a === b) return album
+  return album.map((s) => ({ ...s, photoIds: s.photoIds.map((id) => (id === a ? b : id === b ? a : id)) }))
+}
+
+export function movePhotoToSpread(album: Spread[], photoId: string, key: number): Spread[] {
+  const target = album.find((s) => s.key === key)
+  if (!target || target.photoIds.includes(photoId) || target.photoIds.length >= 4) return album
+  return album.flatMap((s) => {
+    const photoIds = s.key === key ? [...s.photoIds, photoId] : s.photoIds.filter((id) => id !== photoId)
+    return photoIds.length === 0 ? [] : [{ ...s, photoIds, layout: layoutFor(photoIds.length) }]
+  })
+}
+
+// Keeps the first of each set of near-identical photos.
+export function dropNearDuplicates(album: Spread[], same: (a: string, b: string) => boolean): Spread[] {
+  const kept: string[] = []
+  return album.flatMap((s) => {
+    const photoIds = s.photoIds.filter((id) => {
+      if (kept.some((k) => same(k, id))) return false
+      kept.push(id)
+      return true
+    })
+    return photoIds.length === 0 ? [] : [{ ...s, photoIds, layout: layoutFor(photoIds.length) }]
+  })
+}
+
 export function moveSpread(album: Spread[], key: number, by: -1 | 1): Spread[] {
   const from = album.findIndex((s) => s.key === key)
   const to = from + by

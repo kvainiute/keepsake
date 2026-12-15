@@ -5,18 +5,23 @@ import { composeInstruction, type NamedPart, prepareInstruction } from './agent/
 import { browserTools, librarySummary } from './agent/tools.ts'
 import {
   addPhoto,
+  dropNearDuplicates,
   fromPlan,
+  movePhotoToSpread,
   sortByDay,
   moveSpread,
   removePhoto,
   removeSpread,
   replacePhoto,
   type Spread,
+  swapPhotos,
   toPlan,
   usedPhotoIds,
 } from './album/album.ts'
 import type { ExportProgress } from './album/export.ts'
+import { PAGE, spreadRects } from './album/pdf.ts'
 import { listPhotoPeople } from './appearance/storage.ts'
+import { loadSameShot } from './day/duplicates.ts'
 import { dayIndex, loadDay } from './day/storage.ts'
 import { startCheckout } from './checkout.ts'
 import Drawer from './Drawer.tsx'
@@ -64,12 +69,18 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
   const [exportError, setExportError] = useState('')
   const [originals, setOriginals] = useState(0)
   const [namedParts, setNamedParts] = useState<NamedPart[]>([])
+  const [partOf, setPartOf] = useState<Map<string, string>>(new Map())
+  const [dragged, setDragged] = useState<string | null>(null)
+  const [dropOn, setDropOn] = useState<string | null>(null)
   const thumb = useThumbUrls(db)
+  const ratios = useMemo(() => new Map(photos.map((p) => [p.id, p.thumbWidth / p.thumbHeight || 1.5])), [photos])
+  const ratioOf = (id: string) => ratios.get(id) ?? 1.5
 
   useEffect(() => {
     void loadDay(db).then((day) => {
       let number = 0
       setNamedParts(day.parts.map((p) => ({ label: p.label, number: p.skipped ? null : ++number })).filter((p) => p.label.trim()))
+      setPartOf(new Map(day.parts.flatMap((p) => p.photoIds.map((id) => [id, p.id] as const))))
     })
   }, [db, revision])
 
@@ -91,6 +102,11 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
   useEffect(() => () => {
     if (exported) URL.revokeObjectURL(exported.url)
   }, [exported])
+
+  const endDrag = () => {
+    setDragged(null)
+    setDropOn(null)
+  }
 
   const edit = (change: (a: Spread[]) => Spread[] | null) => {
     setAlbum((a) => a && change(a))
@@ -126,7 +142,8 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
         setPhase({ kind: 'error', status: 0, resume: null })
         return
       }
-      setAlbum(sortByDay(fromPlan(final.album_plan, known), (await dayIndex(db)).rank))
+      const { rank } = await dayIndex(db)
+      setAlbum(dropNearDuplicates(sortByDay(fromPlan(final.album_plan, known), rank), await loadSameShot(db, rank)))
       setExported(null)
       setPhase({ kind: 'idle' })
     } catch (err) {
@@ -142,7 +159,7 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
     setExporting({ done: 0, total: usedPhotoIds(album).size })
     try {
       const { exportAlbum } = await import('./album/export.ts')
-      const result = await exportAlbum(db, album, setExporting)
+      const result = await exportAlbum(db, album, ratioOf, setExporting)
       const total = usedPhotoIds(album).size
       setExported({ url: URL.createObjectURL(result.pdf), fromOriginals: result.fromOriginals, lowResolution: result.lowResolution.length, total })
     } catch {
@@ -234,7 +251,8 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
           <div className="library-bar">
             <h2>Your album</h2>
             <span className="hint">
-              {album.length} {album.length === 1 ? 'spread' : 'spreads'} · {usedPhotoIds(album).size} photos
+              {album.length} {album.length === 1 ? 'spread' : 'spreads'} · {usedPhotoIds(album).size} photos. Drag a photo onto another to swap them, or
+              onto a spread with room to move it there.
             </span>
             <button type="button" onClick={() => void exportPdf()} disabled={exporting !== null}>
               {exporting ? `Making PDF… ${exporting.done}/${exporting.total}` : 'Export PDF'}
@@ -247,20 +265,67 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
           <ol className="spreads">
             {album.map((s, i) => (
               <li key={s.key} className="spread-item">
-                <div className={`spread spread-${s.layout}`}>
-                  {s.photoIds.map((id) => (
-                    <figure key={id}>
-                      {thumb(id) && <img src={thumb(id)} alt={`${id}${presence.get(id)?.length ? `, ${presence.get(id)?.map(nameOf).join(', ')}` : ''}`} />}
-                      <div className="spread-photo-actions">
-                        <button type="button" className="small" onClick={() => setChoosing({ key: s.key, photoId: id })}>
-                          Swap
-                        </button>
-                        <button type="button" className="small ghost" onClick={() => edit((a) => removePhoto(a, s.key, id))}>
-                          Remove
-                        </button>
-                      </div>
-                    </figure>
-                  ))}
+                <div
+                  className={dropOn === `spread-${s.key}` ? 'spread drop-target' : 'spread'}
+                  onDragOver={(e) => {
+                    if (!dragged || s.photoIds.length >= 4 || s.photoIds.includes(dragged)) return
+                    e.preventDefault()
+                    setDropOn(`spread-${s.key}`)
+                  }}
+                  onDragLeave={() => setDropOn((d) => (d === `spread-${s.key}` ? null : d))}
+                  onDrop={(e) => {
+                    e.preventDefault()
+                    if (dragged) edit((a) => movePhotoToSpread(a, dragged, s.key))
+                    endDrag()
+                  }}
+                >
+                  {spreadRects(s.photoIds.map(ratioOf)).map((r, k) => {
+                    const id = s.photoIds[k]
+                    return (
+                      <figure
+                        key={id}
+                        draggable
+                        className={[dragged === id && 'dragging', dropOn === id && 'drop-target'].filter(Boolean).join(' ') || undefined}
+                        style={{
+                          left: `${(r.x / PAGE.width) * 100}%`,
+                          top: `${((PAGE.height - r.y - r.height) / PAGE.height) * 100}%`,
+                          width: `${(r.width / PAGE.width) * 100}%`,
+                          height: `${(r.height / PAGE.height) * 100}%`,
+                        }}
+                        onDragStart={(e) => {
+                          e.dataTransfer.effectAllowed = 'move'
+                          e.dataTransfer.setData('text/plain', id)
+                          setDragged(id)
+                        }}
+                        onDragEnd={endDrag}
+                        onDragOver={(e) => {
+                          if (!dragged || dragged === id) return
+                          e.preventDefault()
+                          e.stopPropagation()
+                          setDropOn(id)
+                        }}
+                        onDragLeave={() => setDropOn((d) => (d === id ? null : d))}
+                        onDrop={(e) => {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          if (dragged) edit((a) => swapPhotos(a, dragged, id))
+                          endDrag()
+                        }}
+                      >
+                        {thumb(id) && (
+                          <img src={thumb(id)} draggable={false} alt={`${id}${presence.get(id)?.length ? `, ${presence.get(id)?.map(nameOf).join(', ')}` : ''}`} />
+                        )}
+                        <div className="spread-photo-actions">
+                          <button type="button" className="small" onClick={() => setChoosing({ key: s.key, photoId: id })}>
+                            Swap
+                          </button>
+                          <button type="button" className="small ghost" onClick={() => edit((a) => removePhoto(a, s.key, id))}>
+                            Remove
+                          </button>
+                        </div>
+                      </figure>
+                    )
+                  })}
                 </div>
                 <div className="spread-meta">
                   <span className="hint">
@@ -297,34 +362,53 @@ export default function AlbumBuilder({ db, photos, revision, wordSearch }: Props
 
       {choosing && album && (
         <Drawer title={choosing.photoId ? 'Swap photo' : 'Add a photo'} detail="Photos not in the album yet" onClose={() => setChoosing(null)}>
-          <ul className="grid album-chooser">
-            {photosToOffer(photos, album, choosing.photoId, presence).map((p) => (
-              <li key={p.id}>
-                <button
-                  type="button"
-                  aria-label={`Use ${p.id}`}
-                  onClick={() => {
-                    edit((a) => (choosing.photoId ? replacePhoto(a, choosing.key, choosing.photoId, p.id) : addPhoto(a, choosing.key, p.id)))
-                    setChoosing(null)
-                  }}
-                >
-                  {thumb(p.id) && <img src={thumb(p.id)} alt={p.id} />}
-                </button>
-              </li>
-            ))}
-          </ul>
+          {offerGroups(photos, album, choosing, presence, partOf).map((group) => (
+            <section key={group.title} className="album-offer">
+              <h3>{group.title}</h3>
+              <ul className="grid album-chooser">
+                {group.photos.map((p) => (
+                  <li key={p.id}>
+                    <button
+                      type="button"
+                      aria-label={`Use ${p.id}`}
+                      onClick={() => {
+                        edit((a) => (choosing.photoId ? replacePhoto(a, choosing.key, choosing.photoId, p.id) : addPhoto(a, choosing.key, p.id)))
+                        setChoosing(null)
+                      }}
+                    >
+                      {thumb(p.id) && <img src={thumb(p.id)} alt={p.id} />}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
         </Drawer>
       )}
     </>
   )
 }
 
-// Photos sharing someone with the one being replaced come first.
-function photosToOffer(photos: PhotoRecord[], album: Spread[], replacing: string | null, presence: Map<string, string[]>) {
+// Photos from the same part of the day come first; in each group, those sharing someone with it lead.
+function offerGroups(
+  photos: PhotoRecord[],
+  album: Spread[],
+  choosing: { key: number; photoId: string | null },
+  presence: Map<string, string[]>,
+  partOf: Map<string, string>,
+) {
   const used = usedPhotoIds(album)
-  const wanted = new Set(replacing ? (presence.get(replacing) ?? []) : [])
+  const anchor = choosing.photoId ?? album.find((s) => s.key === choosing.key)?.photoIds[0] ?? null
+  const part = anchor ? partOf.get(anchor) : undefined
+  const wanted = new Set(anchor ? (presence.get(anchor) ?? []) : [])
   const shared = (id: string) => (presence.get(id) ?? []).filter((p) => wanted.has(p)).length
-  return photos.filter((p) => !used.has(p.id)).sort((a, b) => shared(b.id) - shared(a.id))
+  const free = photos.filter((p) => !used.has(p.id)).sort((a, b) => shared(b.id) - shared(a.id))
+  const same = part ? free.filter((p) => partOf.get(p.id) === part) : []
+  const rest = part ? free.filter((p) => partOf.get(p.id) !== part) : free
+  return [
+    { title: 'Same part of the day', photos: same },
+    { title: same.length ? 'Other photos' : 'Photos', photos: rest },
+  ].filter((g) => g.photos.length)
 }
 
 type StatusProps = { phase: Phase; describe: (call: ToolCall) => string; onResume: (resume: Resume | null) => void }
