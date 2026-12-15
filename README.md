@@ -133,3 +133,12 @@ evals/        eval suites for grouping, search and the agent
 The repo is set up for AI-assisted development. `CLAUDE.md` holds the project rules, and
 `.claude/` contains a hook that blocks private data and unsafe logging, a `privacy-check` skill,
 an `add-eval-case` skill and a `privacy-reviewer` subagent.
+
+## License
+
+Keepsake is source-available under the [Functional Source License 1.1](LICENSE.md)
+(FSL-1.1-ALv2). You can read, run and modify the code, and use it for anything except offering a
+competing product or service. Two years after each version is released, that version is also
+available under the Apache License 2.0.
+
+The face, person and image models downloaded at runtime keep their own licences.
