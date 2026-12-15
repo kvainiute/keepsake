@@ -229,28 +229,17 @@ export async function movePhotosToPart(db: IDBDatabase, photoIds: string[], part
 export const movePhotoToPart = (db: IDBDatabase, photoId: string, partId: string) => movePhotosToPart(db, [photoId], partId)
 
 // The new part goes right after the part that holds the earliest of the photos.
-export async function newPartFrom(db: IDBDatabase, photoIds: string[]): Promise<void> {
+export async function newPartFrom(db: IDBDatabase, photoIds: string[], label = ''): Promise<string | null> {
   const day = await loadDay(db)
   const chosen = new Set(photoIds)
   const after = day.parts.findIndex((p) => p.photoIds.some((id) => chosen.has(id)))
-  if (after < 0 || day.parts.length >= MAX_PARTS) return
+  if (after < 0 || day.parts.length >= MAX_PARTS) return null
   const tx = db.transaction('meta', 'readwrite')
   const [id] = await nextPartIds(tx, 1)
   await done(tx)
-  const part: PartRecord = { id, label: '', skipped: day.parts[after].skipped, position: day.parts[after].position + 0.5 }
+  const part: PartRecord = { id, label, skipped: day.parts[after].skipped, position: day.parts[after].position + 0.5 }
   await reassign(db, day, new Map(photoIds.map((p) => [p, id])), [part])
-}
-
-// Makes a part start at a photo in it or in the part before it, moving the photos in between.
-export async function moveBoundary(db: IDBDatabase, partId: string, photoId: string): Promise<void> {
-  const day = await loadDay(db)
-  const i = day.parts.findIndex((p) => p.id === partId)
-  if (i <= 0) return
-  const [prev, part] = [day.parts[i - 1], day.parts[i]]
-  const inPrev = prev.photoIds.indexOf(photoId)
-  const inPart = part.photoIds.indexOf(photoId)
-  if (inPrev > 0) await reassign(db, day, new Map(prev.photoIds.slice(inPrev).map((id) => [id, part.id])))
-  else if (inPart > 0) await reassign(db, day, new Map(part.photoIds.slice(0, inPart).map((id) => [id, prev.id])))
+  return id
 }
 
 export type DayIndex = { parts: DayPart[]; number: Map<string, number>; rank: Map<string, number>; skipped: Set<string> }

@@ -31,20 +31,6 @@
   border-bottom: 1px solid var(--separator);
 }
 
-.day-head[draggable='true'] {
-  cursor: grab;
-}
-
-.day-head.dragging {
-  background: var(--accent-soft);
-}
-
-.day-grip {
-  color: var(--label-3);
-  font-size: 18px;
-  line-height: 1;
-}
-
 .day-head input:not([type]) {
   font: inherit;
   font-weight: 600;
@@ -61,10 +47,44 @@
   gap: 4px;
 }
 
-.day-head-actions {
-  display: inline-flex;
-  gap: 10px;
+.day-timeline.sweeping,
+.day-grid {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.day-more {
+  position: relative;
   margin-left: auto;
+}
+
+.day-more summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 2px 10px;
+  border-radius: 6px;
+  color: var(--label-2);
+  font-size: 18px;
+  line-height: 1;
+}
+
+.day-more summary::-webkit-details-marker {
+  display: none;
+}
+
+.day-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 4;
+  display: grid;
+  gap: 6px;
+  padding: 8px 12px;
+  white-space: nowrap;
+  background: var(--bg);
+  border: 1px solid var(--separator);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 12%);
 }
 
 .day-grid {
@@ -87,8 +107,25 @@
   outline-offset: -3px;
 }
 
-.day-grid li.drop-target {
-  box-shadow: -5px 0 0 var(--accent);
+.day-grid li.selected img {
+  opacity: 0.75;
+}
+
+.day-grid li.selected::after {
+  content: '✓';
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  pointer-events: none;
 }
 
 .day-photo,
@@ -110,25 +147,8 @@
   display: block;
 }
 
-.day-split {
-  position: absolute;
-  z-index: 1;
-  top: 0;
-  bottom: 0;
-  left: -6px;
-  width: 6px;
-  min-height: 0;
-  padding: 0;
-  border-radius: 3px;
-  background: transparent;
-  transform: none;
-  cursor: col-resize;
-}
-
-.day-split:hover,
-.day-split:focus-visible {
-  background: var(--accent);
-  transform: none;
+.day-photo {
+  cursor: pointer;
 }
 
 .day-selection {
@@ -144,4 +164,13 @@
   background: var(--bg);
   border: 1px solid var(--separator);
   border-radius: 10px;
+}
+
+.day-selection input {
+  font: inherit;
+  flex: 1 1 14rem;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--separator);
+  border-radius: 8px;
 }

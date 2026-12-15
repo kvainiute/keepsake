@@ -5,7 +5,6 @@ import {
   loadDay,
   mergeWithNext,
   movePart,
-  moveBoundary,
   movePhotosToPart,
   movePhotoToPart,
   newPartFrom,
@@ -112,25 +111,21 @@ describe('parts of the day', () => {
     db.close()
   })
 
-  it('moves a part boundary either way and moves ranges of photos', async () => {
+  it('moves ranges of photos and drops parts left empty', async () => {
     const db = await wedding()
-    const ids = async () => (await loadDay(db)).parts.map((p) => p.photoIds)
-    const [, second, third] = (await refreshDay(db)).parts
-    await moveBoundary(db, second.id, 'photo_3')
-    expect(await ids()).toEqual([['photo_1', 'photo_2'], ['photo_3', 'photo_4', 'photo_5', 'photo_6'], ['photo_7', 'photo_8', 'photo_9']])
-    await moveBoundary(db, third.id, 'photo_5')
-    expect(await ids()).toEqual([['photo_1', 'photo_2'], ['photo_3', 'photo_4'], ['photo_5', 'photo_6', 'photo_7', 'photo_8', 'photo_9']])
-    await movePhotosToPart(db, ['photo_1', 'photo_2'], third.id)
+    const [first, second, third] = (await refreshDay(db)).parts
+    await movePhotosToPart(db, first.photoIds, third.id)
     const parts = (await loadDay(db)).parts
     expect(parts.map((p) => p.id)).toEqual([second.id, third.id])
-    expect(parts[1].photoIds).toHaveLength(7)
+    expect(parts[1].photoIds).toHaveLength(first.photoIds.length + third.photoIds.length)
   })
 
   it('makes a new part from chosen photos right after the part they start in', async () => {
     const db = await wedding()
     const [first, second] = (await refreshDay(db)).parts
-    await newPartFrom(db, ['photo_6', 'photo_2'])
+    const id = await newPartFrom(db, ['photo_6', 'photo_2'], 'Speeches')
     const parts = (await loadDay(db)).parts
+    expect(parts[1]).toMatchObject({ id, label: 'Speeches' })
     expect(parts.map((p) => p.photoIds)).toEqual([
       ['photo_1', 'photo_3'],
       ['photo_2', 'photo_6'],
