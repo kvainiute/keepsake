@@ -13,6 +13,7 @@ import {
   getExpectedPeople,
   getFaceCrop,
   mergeAll,
+  moveFaces,
   restorePeople,
   setPeopleHidden,
   snapshotPeople,
@@ -267,6 +268,25 @@ describe('face storage', () => {
       [p3, '', false],
     ])
     expect((await listFaces(db)).map((f) => f.personId)).toEqual(before.map((f) => f.personId))
+    db.close()
+  })
+
+  it('moves several faces to a new person and undoes it', async () => {
+    const db = await libraryWithPhotos(3)
+    for (const id of ['photo_1', 'photo_2', 'photo_3']) await saveScan(db, id, [face(alice)])
+    await groupUnassignedFaces(db, 0.999)
+    const [p1] = (await listPeople(db)).map((p) => p.id)
+    const [f1, f2, f3] = (await listFaces(db)).map((f) => f.id)
+    await moveFaces(db, [f1, f2, f3], p1)
+    expect((await listPeople(db)).map((p) => p.id)).toEqual([p1])
+    const snapshot = await snapshotPeople(db, [p1])
+
+    const made = await moveFaces(db, [f1, f2], null)
+    expect((await listFaces(db)).map((f) => f.personId)).toEqual([made, made, p1])
+
+    await restorePeople(db, snapshot, [made])
+    expect((await listPeople(db)).map((p) => p.id)).toEqual([p1])
+    expect((await listFaces(db)).map((f) => [f.id, f.personId])).toEqual([[f1, p1], [f2, p1], [f3, p1]])
     db.close()
   })
 

@@ -243,11 +243,16 @@ export async function mergePeople(db: IDBDatabase, into: string, from: string): 
 
 // Moves one face to another person, or to a new person when `to` is null. Returns the person id.
 export async function moveFace(db: IDBDatabase, faceId: string, to: string | null): Promise<string> {
+  return moveFaces(db, [faceId], to)
+}
+
+// Moves faces to one person, or to a single new person when `to` is null; returns that person's id.
+export async function moveFaces(db: IDBDatabase, faceIds: string[], to: string | null): Promise<string> {
   const tx = db.transaction(['faces', 'people', 'meta', 'photoPeople'], 'readwrite')
   const faces = tx.objectStore('faces')
   const people = tx.objectStore('people')
-  const face = await request<FaceRecord | undefined>(faces.get(faceId))
-  if (!face || (to !== null && !(await request(people.getKey(to))))) {
+  const found = await Promise.all(faceIds.map((id) => request<FaceRecord | undefined>(faces.get(id))))
+  if (found.some((f) => !f) || (to !== null && !(await request(people.getKey(to))))) {
     tx.abort()
     throw new Error('Unknown face or person')
   }
@@ -261,11 +266,15 @@ export async function moveFace(db: IDBDatabase, faceId: string, to: string | nul
     people.put({ id: target, name: '', createdAt: Date.now() } satisfies PersonRecord)
   }
 
-  const from = face.personId
-  faces.put({ ...face, personId: target })
-  if (from && from !== target && (await request(faces.index('personId').count(from))) === 0) {
-    const presence = await request<PhotoPersonRecord[]>(tx.objectStore('photoPeople').index('personId').getAll(from))
-    if (!presence.some((r) => r.source !== 'face' && r.status === 'confirmed')) people.delete(from)
+  const from = new Set<string>()
+  for (const face of found as FaceRecord[]) {
+    if (face.personId && face.personId !== target) from.add(face.personId)
+    faces.put({ ...face, personId: target })
+  }
+  for (const id of from) {
+    if ((await request(faces.index('personId').count(id))) > 0) continue
+    const presence = await request<PhotoPersonRecord[]>(tx.objectStore('photoPeople').index('personId').getAll(id))
+    if (!presence.some((r) => r.source !== 'face' && r.status === 'confirmed')) people.delete(id)
   }
   await done(tx)
   return target
@@ -319,8 +328,8 @@ export async function snapshotPeople(db: IDBDatabase, ids: string[]): Promise<Pe
 }
 
 // Puts the snapshot's people back as they were: their records, their faces, which photos they are
-// in, and the answers about who is a different person.
-export async function restorePeople(db: IDBDatabase, snapshot: PeopleSnapshot): Promise<void> {
+// in, and the answers about who is a different person. People in `created` are removed once empty.
+export async function restorePeople(db: IDBDatabase, snapshot: PeopleSnapshot, created: string[] = []): Promise<void> {
   const tx = db.transaction(['people', 'faces', 'photoPeople', 'meta'], 'readwrite')
   const presence = tx.objectStore('photoPeople')
   for (const id of snapshot.ids) {
@@ -333,6 +342,11 @@ export async function restorePeople(db: IDBDatabase, snapshot: PeopleSnapshot): 
     if (face) faces.put({ ...face, personId })
   }
   for (const r of snapshot.presence) presence.put(r)
+  for (const id of created) {
+    if ((await request(faces.index('personId').count(id))) > 0) continue
+    tx.objectStore('people').delete(id)
+    for (const key of await request<IDBValidKey[]>(presence.index('personId').getAllKeys(id))) presence.delete(key)
+  }
   tx.objectStore('meta').put(snapshot.different, DIFFERENT_PEOPLE)
   await done(tx)
 }
