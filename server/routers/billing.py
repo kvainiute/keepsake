@@ -30,7 +30,7 @@ ENTITLEMENT_KINDS: frozenset[str] = frozenset({"event_pass", "ai_credits"})
 
 
 class CheckoutRequest(BaseModel):
-    kind: Literal["event_pass"]
+    kind: Literal["event_pass", "ai_credits"]
 
 
 class CheckoutResponse(BaseModel):
@@ -40,8 +40,15 @@ class CheckoutResponse(BaseModel):
 @router.post("/checkout", response_model=CheckoutResponse)
 def create_checkout(body: CheckoutRequest, user: User = Depends(current_user)) -> CheckoutResponse:
     settings = get_settings()
-    price = settings.stripe_price_event_pass
-    if not (settings.stripe_secret_key and price):
+    if body.kind == "ai_credits":
+        price = settings.stripe_price_ai_credits
+        metadata = {"kind": body.kind, "quantity": str(settings.ai_credits_pack_size)}
+        configured = settings.ai_credits_pack_size > 0
+    else:
+        price = settings.stripe_price_event_pass
+        metadata = {"kind": body.kind}
+        configured = True
+    if not (settings.stripe_secret_key and price and configured):
         raise HTTPException(status_code=503, detail="Billing is not configured")
 
     app_url = settings.app_url.rstrip("/")
@@ -51,7 +58,7 @@ def create_checkout(body: CheckoutRequest, user: User = Depends(current_user)) -
             mode="payment",
             line_items=[{"price": price, "quantity": 1}],
             client_reference_id=user.id,
-            metadata={"kind": body.kind},
+            metadata=metadata,
             success_url=f"{app_url}/?checkout=success",
             cancel_url=f"{app_url}/?checkout=cancel",
         )
