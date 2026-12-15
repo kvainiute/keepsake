@@ -7,6 +7,7 @@ import ActionBar from './ActionBar.tsx'
 import Drawer from './Drawer.tsx'
 import PhotoPreview from './PhotoPreview.tsx'
 import PhotoSearch from './PhotoSearch.tsx'
+import { createClipWorker, type EmbedProgress, embedLibrary } from './search/clip.ts'
 import type { SearchHit } from './search/search.ts'
 import UndoToast from './UndoToast.tsx'
 import { animateDrawerClosed } from './drawerControl.ts'
@@ -66,6 +67,7 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
   const [scanError, setScanError] = useState('')
   const [stopper, setStopper] = useState<AbortController | null>(null)
   const [hits, setHits] = useState<SearchHit[] | null>(null)
+  const [searchIndex, setSearchIndex] = useState<EmbedProgress | null>(null)
 
   useEffect(() => {
     let opened: IDBDatabase | undefined
@@ -117,8 +119,12 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
     setStopper(stop)
     setScan(null)
     setScanError('')
+    setSearchIndex(null)
     setStep('scan')
     const worker = createFaceWorker()
+    // Search embeddings are made alongside; if they fail, search makes them on first use instead.
+    const clip = createClipWorker()
+    const indexing = embedLibrary(db, clip.embedImage, setSearchIndex, stop.signal).catch(() => null)
     let failedAll = false
     try {
       const result = await scanLibrary(db, worker.detect, setScan, status.mode, stop.signal)
@@ -129,6 +135,9 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
       setScanError('Face grouping stopped unexpectedly.')
     } finally {
       worker.dispose()
+      if (failedAll) stop.abort()
+      await indexing
+      clip.dispose()
       setStopper(null)
       onChange()
     }
@@ -265,12 +274,9 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
           )}
           {error && <p className="error">{error}</p>}
           {photos.length === 0 && !busy && Empty && <Empty choose={choose} />}
-          {db && photos.length > 0 && !busy && (
-            <PhotoSearch db={db} photoCount={photos.length} revision={revision} onResults={setHits} />
-          )}
           {db && photos.length > 0 && (
             <ul className="grid">
-              {(busy ? photos : shown).map((p) => (
+              {photos.map((p) => (
                 <Thumb key={p.id} db={db} photo={p} />
               ))}
             </ul>
@@ -301,7 +307,14 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
       )}
 
       {current === 'scan' && db && (
-        <ScanStep db={db} photos={photos} progress={scan} error={scanError} onStop={() => stopper?.abort()} />
+        <ScanStep
+          db={db}
+          photos={photos}
+          progress={scan}
+          searchIndex={searchIndex}
+          error={scanError}
+          onStop={() => stopper?.abort()}
+        />
       )}
 
       {current === 'results' && db && (

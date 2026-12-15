@@ -5,14 +5,22 @@ import { MIN_FACE_PX } from './faces/protocol.ts'
 import type { ScanProgress } from './faces/scanner.ts'
 import { type FaceRecord, listFaces } from './faces/storage.ts'
 import type { PhotoRecord } from './library/storage.ts'
+import type { EmbedProgress } from './search/clip.ts'
 import { largestFace, useFaceUrls } from './thumbs.ts'
 
-type Props = { db: IDBDatabase; photos: PhotoRecord[]; progress: ScanProgress | null; error: string; onStop: () => void }
+type Props = {
+  db: IDBDatabase
+  photos: PhotoRecord[]
+  progress: ScanProgress | null
+  searchIndex: EmbedProgress | null
+  error: string
+  onStop: () => void
+}
 
 const PREVIEW_EVERY_MS = 1500
 const PREVIEW_GROUPS = 40
 
-export default function ScanStep({ db, photos, progress, error, onStop }: Props) {
+export default function ScanStep({ db, photos, progress, searchIndex, error, onStop }: Props) {
   const [groups, setGroups] = useState<FaceRecord[][]>([])
   const [remaining, setRemaining] = useState<number | null>(null)
   const started = useRef(0)
@@ -23,6 +31,7 @@ export default function ScanStep({ db, photos, progress, error, onStop }: Props)
   const done = progress?.done ?? 0
   const total = progress?.total ?? 0
   const finished = total > 0 && done === total
+  const indexing = searchIndex !== null && searchIndex.done < searchIndex.total
 
   useEffect(() => {
     const now = performance.now()
@@ -46,7 +55,7 @@ export default function ScanStep({ db, photos, progress, error, onStop }: Props)
 
   return (
     <section className="card step-card">
-      <h2>{finished ? 'Grouping faces…' : 'Finding people'}</h2>
+      <h2>{finished ? (indexing ? 'Preparing search…' : 'Grouping faces…') : 'Finding people'}</h2>
       <progress className="scan-bar" value={done} max={Math.max(total, 1)} />
       <p className="scan-stats">
         <strong>
@@ -62,6 +71,12 @@ export default function ScanStep({ db, photos, progress, error, onStop }: Props)
           {progress.bodies > 0 && ` · ${progress.bodies} people seen whole`}
           {progress.failed > 0 && ` · ${progress.failed} could not be read`}
           {progress.backend && ` · on the ${progress.backend === 'webgpu' ? 'GPU' : 'CPU'}`}
+        </p>
+      )}
+      {searchIndex && searchIndex.total > 0 && (
+        <p className="hint">
+          Preparing search: {searchIndex.done} / {searchIndex.total} photos
+          {searchIndex.failed > 0 && ` · ${searchIndex.failed} could not be read`}
         </p>
       )}
       {error && <p className="error">{error}</p>}
@@ -86,7 +101,7 @@ export default function ScanStep({ db, photos, progress, error, onStop }: Props)
         </>
       )}
 
-      {!finished && (
+      {(!finished || indexing) && (
         <div className="step-actions">
           <button type="button" className="link" onClick={onStop}>
             Stop
