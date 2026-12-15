@@ -1,53 +1,58 @@
-.day-parts > .hint,
-.day-parts > .error {
-  padding: 0 16px;
-}
-
 .day-parts {
   min-width: 0;
-  overflow: hidden;
 }
 
-.day-list {
-  grid-template-columns: minmax(0, 1fr);
-  list-style: none;
-  margin: 0;
-  padding: 0 16px 16px;
-  display: grid;
-  gap: 12px;
-}
-
-.day-list > li {
-  min-width: 0;
+.day-timeline {
+  max-height: 75vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border: 1px solid var(--separator);
   border-radius: 10px;
-  padding: 10px;
 }
 
-.day-list > li.skipped {
-  opacity: 0.55;
+.day-part + .day-part {
+  border-top: 1px solid var(--separator);
 }
 
-.day-list > li.drop-target {
-  outline: 2px dashed var(--accent);
-  outline-offset: 2px;
+.day-part.skipped .day-grid {
+  opacity: 0.45;
 }
 
 .day-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: 6px 12px;
+  padding: 8px 12px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--separator);
 }
 
-.day-head input[type='text'],
+.day-head[draggable='true'] {
+  cursor: grab;
+}
+
+.day-head.dragging {
+  background: var(--accent-soft);
+}
+
+.day-grip {
+  color: var(--label-3);
+  font-size: 18px;
+  line-height: 1;
+}
+
 .day-head input:not([type]) {
   font: inherit;
   font-weight: 600;
-  padding: 6px 10px;
+  padding: 5px 10px;
   border: 1px solid var(--separator);
   border-radius: 8px;
   min-width: 12rem;
+  cursor: text;
 }
 
 .day-include {
@@ -56,28 +61,38 @@
   gap: 4px;
 }
 
-.day-strip {
-  list-style: none;
-  margin: 8px 0 0;
-  padding: 0 0 4px;
-  display: flex;
-  gap: 4px;
-  overflow-x: auto;
+.day-head-actions {
+  display: inline-flex;
+  gap: 10px;
+  margin-left: auto;
 }
 
-.day-strip li {
-  flex: 0 0 72px;
-  height: 72px;
+.day-grid {
+  list-style: none;
+  margin: 0;
+  padding: 8px 12px 12px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 6px;
+}
+
+.day-grid li {
+  position: relative;
+  aspect-ratio: 1;
   background: var(--fill);
 }
 
-.day-strip li.selected {
+.day-grid li.selected {
   outline: 3px solid var(--accent);
   outline-offset: -3px;
 }
 
-.day-strip button,
-.day-strip button:hover {
+.day-grid li.drop-target {
+  box-shadow: -5px 0 0 var(--accent);
+}
+
+.day-photo,
+.day-photo:hover {
   display: block;
   width: 100%;
   height: 100%;
@@ -86,20 +101,47 @@
   border-radius: 0;
   background: none;
   transform: none;
-  cursor: grab;
 }
 
-.day-strip img {
+.day-photo img {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
 }
 
-.day-photo-actions {
+.day-split {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  bottom: 0;
+  left: -6px;
+  width: 6px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 3px;
+  background: transparent;
+  transform: none;
+  cursor: col-resize;
+}
+
+.day-split:hover,
+.day-split:focus-visible {
+  background: var(--accent);
+  transform: none;
+}
+
+.day-selection {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 16px;
-  margin-top: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--separator);
+  border-radius: 10px;
 }
