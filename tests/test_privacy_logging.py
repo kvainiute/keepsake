@@ -351,3 +351,42 @@ def test_old_agent_steps_are_purged(https_client, monkeypatch):
     with _session_factory()() as s:
         assert [st.index for st in s.scalars(select(AgentStep))] == [0]
         assert s.scalar(select(AgentStep.run_id)) != old.id
+
+
+def test_agent_quality_and_error_results_carry_nothing_else(https_client, monkeypatch, capsys):
+    from server.routers import agent
+    from tests.agent_helpers import SUMMARY, ScriptedModel, reply, sign_in, tool_use
+
+    sign_in(https_client, monkeypatch, credits=1, email=CANARY_EMAIL)
+    quality = tool_use("toolu_q", "get_photo_quality", {"photo_ids": ["photo_1"]})
+    scripted = ScriptedModel(reply(quality))
+    monkeypatch.setattr(agent, "call_model", scripted)
+    run_id = https_client.post(
+        "/api/agent/runs", json={"instruction": "album for P3", "library_summary": SUMMARY}
+    ).json()["run_id"]
+
+    bad = [
+        ({"photos": [{"id": "photo_1", "sharpness": 0.5, "file": AGENT_CANARY_FILE}]}, False),
+        ({"photos": [{"id": AGENT_CANARY_FILE, "sharpness": 0.5}]}, False),
+        ({"photos": [{"id": "photo_1", "sharpness": 0.5, "duplicate_group": AGENT_CANARY_NAME}]}, False),
+        ({"error": "not_found", "detail": AGENT_CANARY_NAME}, True),
+        ({"error": AGENT_CANARY_NAME}, True),
+    ]
+    responses = [
+        https_client.post(
+            f"/api/agent/runs/{run_id}/steps",
+            json={"tool_results": [{"tool_call_id": "toolu_q", "content": c, "is_error": e}]},
+        )
+        for c, e in bad
+    ]
+
+    captured = capsys.readouterr()
+    out = captured.out + captured.err
+    assert all(r.status_code == 422 for r in responses)
+    stored = _agent_db_dump()
+    sent = json.dumps(scripted.calls)
+    for canary in (AGENT_CANARY_NAME, AGENT_CANARY_FILE, CANARY_EMAIL):
+        assert canary not in out
+        assert canary not in stored
+        assert canary not in sent
+        assert all(canary not in r.text for r in responses)

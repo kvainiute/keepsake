@@ -19,6 +19,7 @@
     "@vercel/speed-insights": "^2.1.1",
     "motion": "^15.0.2",
     "onnxruntime-web": "^1.31.1",
+    "pdf-lib": "^1.17.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

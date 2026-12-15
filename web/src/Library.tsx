@@ -1,9 +1,11 @@
 import { type ComponentType, type DragEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { photosFromDrop } from './library/drop.ts'
 import { createWorkerPool, defaultWorkerCount, type ImportProgress, importPhotos } from './library/importer.ts'
-import { hasDirectoryPicker, photosFromFileList, pickFolderWithFsAccess } from './library/picker.ts'
+import { hasDirectoryPicker, originalHandle, photosFromFileList, pickFolderWithFsAccess } from './library/picker.ts'
+import { saveOriginal } from './library/originals.ts'
 import { useLargeUrls } from './thumbs.ts'
 import ActionBar from './ActionBar.tsx'
+import AlbumBuilder from './AlbumBuilder.tsx'
 import DeleteLocalData from './DeleteLocalData.tsx'
 import Drawer from './Drawer.tsx'
 import PhotoPreview from './PhotoPreview.tsx'
@@ -39,13 +41,14 @@ import {
   type PhotoRecord,
 } from './library/storage.ts'
 
-type Step = 'photos' | 'options' | 'scan' | 'results'
+type Step = 'photos' | 'options' | 'scan' | 'results' | 'album'
 
 const STEPS: { id: Step; label: string }[] = [
   { id: 'photos', label: 'Photos' },
   { id: 'options', label: 'Options' },
   { id: 'scan', label: 'Finding people' },
   { id: 'results', label: 'Results' },
+  { id: 'album', label: 'Album' },
 ]
 
 const NO_BYTES: Bytes = { loaded: 0, total: 0 }
@@ -120,7 +123,13 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
       const size = defaultWorkerCount()
       const pool = createWorkerPool(size)
       try {
-        const result = await importPhotos(files, pool.process, (p) => addPhoto(db, p), {
+        const store = async (p: Parameters<typeof addPhoto>[1], file: File) => {
+          const saved = await addPhoto(db, p)
+          const handle = originalHandle(file)
+          if (handle) await saveOriginal(db, saved.id, handle)
+          return saved
+        }
+        const result = await importPhotos(files, pool.process, store, {
           concurrency: size,
           onProgress: setProgress,
         })
@@ -239,6 +248,7 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
     options: !scanning && !busy && photos.length > 0,
     scan: false,
     results: !scanning && !busy && status.people > 0,
+    album: !scanning && !busy && status.people > 0,
   }
   const current = step ?? 'photos'
   const scanned = status.mode !== null && status.pending[status.mode] === 0 && status.people > 0
@@ -249,6 +259,7 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
       : 'Choose how',
     scan: scanning ? `${Math.floor(scanFraction * 100)}%` : scanned ? 'Done' : 'Not yet',
     results: status.people > 0 ? `${status.people} people` : 'Not yet',
+    album: 'Plan and print',
   }
 
   return (
@@ -399,6 +410,8 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
           )}
         </>
       )}
+
+      {current === 'album' && db && <AlbumBuilder db={db} photos={photos} revision={revision} wordSearch={status.wordSearch} />}
 
       <DeleteLocalData db={db} disabled={busy || scanning} />
     </div>
