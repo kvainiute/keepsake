@@ -1,7 +1,7 @@
 import type { ProcessedPhoto } from './process.ts'
 
 const DB_NAME = 'keepsake-library'
-const DB_VERSION = 5
+const DB_VERSION = 6
 const NEXT_PHOTO_NUMBER = 'nextPhotoNumber'
 const DEDUP_KEY = 'dedupKey'
 
@@ -51,6 +51,7 @@ export function openLibrary(name = DB_NAME): Promise<IDBDatabase> {
         if (!db.objectStoreNames.contains(store)) db.createObjectStore(store, { keyPath: 'id' })
       }
     }
+    if (event.oldVersion < 6) db.createObjectStore('clipEmbeddings', { keyPath: 'id' })
   }
   return request(open).then((db) => {
     // Lets a tab running newer code upgrade the schema instead of waiting on this connection.
@@ -130,10 +131,26 @@ export async function clearLibrary(db: IDBDatabase): Promise<void> {
     'bodies',
     'appearanceScans',
     'photoPeople',
+    'clipEmbeddings',
   ]
   const tx = db.transaction(stores, 'readwrite')
   for (const store of stores) tx.objectStore(store).clear()
   await done(tx)
+}
+
+// Everything this site keeps in the browser, id counters included. The sign-in cookie is left alone.
+export async function deleteLocalData(db: IDBDatabase | null, name = DB_NAME): Promise<void> {
+  db?.close()
+  await new Promise<void>((resolve, reject) => {
+    const del = indexedDB.deleteDatabase(name)
+    del.onsuccess = () => resolve()
+    del.onerror = () => reject(del.error)
+  })
+  localStorage.clear()
+  sessionStorage.clear()
+  if ('caches' in globalThis) {
+    for (const key of await caches.keys()) await caches.delete(key)
+  }
 }
 
 const dedupKeys = new WeakMap<IDBDatabase, Promise<CryptoKey>>()

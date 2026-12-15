@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProcessedPhoto } from './process.ts'
-import { addPhoto, clearLibrary, getLargeImage, getThumb, listPhotos, openLibrary } from './storage.ts'
+import { addPhoto, clearLibrary, deleteLocalData, getLargeImage, getThumb, listPhotos, openLibrary } from './storage.ts'
 import { saveScan } from '../faces/storage.ts'
 
 let dbName: string
@@ -134,5 +134,43 @@ describe('library storage', () => {
     const { id } = await addPhoto(db, { ...photo('a', '2024-06-01T10:00:00'), largeImage: new Uint8Array([1]).buffer })
     expect(await getLargeImage(db, id)).toBeInstanceOf(Blob)
     db.close()
+  })
+})
+
+describe('deleteLocalData', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  function store() {
+    const items = new Map<string, string>([['k', 'v']])
+    return { clear: () => items.clear(), get size() { return items.size } }
+  }
+
+  it('deletes the library with its id counters, and the browser storage', async () => {
+    const local = store()
+    const session = store()
+    vi.stubGlobal('localStorage', local)
+    vi.stubGlobal('sessionStorage', session)
+    const db = await openLibrary(dbName)
+    await addPhoto(db, photo('a', '2024-06-01T10:00:00'))
+
+    await deleteLocalData(db, dbName)
+
+    const fresh = await openLibrary(dbName)
+    expect(await listPhotos(fresh)).toEqual([])
+    expect(await addPhoto(fresh, photo('a', '2024-06-01T10:00:00'))).toEqual({ id: 'photo_1', added: true })
+    fresh.close()
+    expect([local.size, session.size]).toEqual([0, 0])
+  })
+
+  it('is not held up by the library open in another tab', async () => {
+    vi.stubGlobal('localStorage', store())
+    vi.stubGlobal('sessionStorage', store())
+    const db = await openLibrary(dbName)
+    const otherTab = await openLibrary(dbName)
+    await addPhoto(otherTab, photo('a', '2024-06-01T10:00:00'))
+    await deleteLocalData(db, dbName)
+    const fresh = await openLibrary(dbName)
+    expect(await listPhotos(fresh)).toEqual([])
+    fresh.close()
   })
 })

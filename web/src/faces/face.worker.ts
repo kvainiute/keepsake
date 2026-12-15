@@ -2,6 +2,7 @@ import * as ort from 'onnxruntime-web'
 import { decodeNanodet, NANODET_SIZE, REID_HEIGHT, REID_WIDTH, toNanodetInput, toReidInput } from '../appearance/bodies.ts'
 import { computeSignature } from '../appearance/moments.ts'
 import type { ScannedBody } from '../appearance/storage.ts'
+import { createDownloadTracker } from '../modelDownload.ts'
 import { ALIGNED_SIZE, normalize, SFACE_TEMPLATE, similarityTransform, toSfaceInput } from './align.ts'
 import { encodeFaceCrop, faceCropCanvas } from './crop.ts'
 import { decodeYunet, paddedSize, scaleFaces, toYunetInput } from './detect.ts'
@@ -29,17 +30,23 @@ type BodyModels = { bodies: ort.InferenceSession; reid: ort.InferenceSession }
 
 const options = (backend: Backend) => ({ executionProviders: [backend], logSeverityLevel: 3 as const })
 
+const fetchModel = createDownloadTracker((m) => self.postMessage(m))
+
 let faceModels: Promise<FaceModels> | null = null
 let bodyModels: Promise<BodyModels> | null = null
 
 async function loadFaceModels(): Promise<FaceModels> {
   const backends: Backend[] = 'gpu' in navigator ? ['webgpu', 'wasm'] : ['wasm']
+  const [detectorBytes, recognizerBytes] = await Promise.all([
+    fetchModel(`${MODELS}face_detection_yunet_2026may.onnx`),
+    fetchModel(`${MODELS}face_recognition_sface_2021dec.onnx`),
+  ])
   let lastError: unknown
   for (const backend of backends) {
     try {
       const [detector, recognizer] = await Promise.all([
-        ort.InferenceSession.create(`${MODELS}face_detection_yunet_2026may.onnx`, options(backend)),
-        ort.InferenceSession.create(`${MODELS}face_recognition_sface_2021dec.onnx`, options(backend)),
+        ort.InferenceSession.create(detectorBytes, options(backend)),
+        ort.InferenceSession.create(recognizerBytes, options(backend)),
       ])
       return { detector, recognizer, backend }
     } catch (err) {
@@ -51,10 +58,14 @@ async function loadFaceModels(): Promise<FaceModels> {
 
 // Loaded only when outfits are wanted: about 30 MB more to download.
 async function loadBodyModels(backend: Backend): Promise<BodyModels> {
+  const [bodyBytes, reidBytes] = await Promise.all([
+    fetchModel(`${MODELS}object_detection_nanodet_2022nov.onnx`),
+    fetchModel(`${MODELS}person_reid_youtu_2021nov_int8.onnx`),
+  ])
   const [bodies, reid] = await Promise.all([
-    ort.InferenceSession.create(`${MODELS}object_detection_nanodet_2022nov.onnx`, options(backend)),
+    ort.InferenceSession.create(bodyBytes, options(backend)),
     // WebGPU has no kernels for this graph's int8 ops, so it runs on WASM.
-    ort.InferenceSession.create(`${MODELS}person_reid_youtu_2021nov_int8.onnx`, options('wasm')),
+    ort.InferenceSession.create(reidBytes, options('wasm')),
   ])
   return { bodies, reid }
 }

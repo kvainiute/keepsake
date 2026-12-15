@@ -1,3 +1,5 @@
+import type { SceneLabel } from '../search/scenes.ts'
+
 // Mirrors the contract in server/routers/agent.py. Every value sent must be pseudonymous:
 // person ids (P3), photo ids (photo_142), scene labels from SCENE_LABELS and bounded numbers.
 // Map names to ids first; the server rejects anything else with a 422.
@@ -6,49 +8,8 @@ export type BrowserToolName = 'search_photos' | 'get_photo_quality'
 
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json }
 
-// Shared with SCENE_LABELS in server/pseudonymous.py.
-export const SCENE_LABELS = [
-  'ceremony',
-  'vows',
-  'rings',
-  'first kiss',
-  'speeches',
-  'toast',
-  'first dance',
-  'dancing',
-  'dinner',
-  'cake',
-  'party',
-  'group photo',
-  'portrait',
-  'couple',
-  'family',
-  'kids',
-  'candid',
-  'getting ready',
-  'venue',
-  'decor',
-  'details',
-  'food',
-  'drinks',
-  'games',
-  'presents',
-  'outdoors',
-  'beach',
-  'mountains',
-  'city',
-  'landmark',
-  'travel',
-  'night',
-  'sunset',
-  'pets',
-  'sports',
-  'stage',
-  'workshop',
-  'office',
-] as const
+export { SCENE_LABELS, type SceneLabel } from '../search/scenes.ts'
 
-export type SceneLabel = (typeof SCENE_LABELS)[number]
 export type PersonId = `P${number}`
 export type PhotoId = `photo_${number}`
 

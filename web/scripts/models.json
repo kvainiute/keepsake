@@ -1,6 +1,21 @@
 {
-  "source": "https://github.com/opencv/opencv_zoo",
-  "commit": "48b10fa505aeb51fbd127fc60a5c660040e823b7",
+  "sources": {
+    "opencv_zoo": {
+      "url": "https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/",
+      "textUrl": "https://raw.githubusercontent.com/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/",
+      "repository": "https://github.com/opencv/opencv_zoo"
+    },
+    "clip": {
+      "url": "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523/",
+      "repository": "https://huggingface.co/Xenova/clip-vit-base-patch32",
+      "license": "MIT"
+    },
+    "openai_clip": {
+      "url": "https://raw.githubusercontent.com/openai/CLIP/d05afc436d78f1c48dc0dbf8e5980a9d471f35f6/",
+      "repository": "https://github.com/openai/CLIP",
+      "license": "MIT"
+    }
+  },
   "files": [
     {
       "name": "face_detection_yunet_2026may.onnx",
@@ -8,11 +23,13 @@
       "sha256": "ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0",
       "size": 229738,
       "license": "MIT",
-      "upstream": "https://github.com/ShiqiYu/libfacedetection.train"
+      "upstream": "https://github.com/ShiqiYu/libfacedetection.train",
+      "source": "opencv_zoo"
     },
     {
       "name": "face_detection_yunet.LICENSE",
-      "path": "models/face_detection_yunet/LICENSE"
+      "path": "models/face_detection_yunet/LICENSE",
+      "source": "opencv_zoo"
     },
     {
       "name": "face_recognition_sface_2021dec.onnx",
@@ -20,11 +37,13 @@
       "sha256": "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
       "size": 38696353,
       "license": "Apache-2.0",
-      "upstream": "https://github.com/zhongyy/SFace"
+      "upstream": "https://github.com/zhongyy/SFace",
+      "source": "opencv_zoo"
     },
     {
       "name": "face_recognition_sface.LICENSE",
-      "path": "models/face_recognition_sface/LICENSE"
+      "path": "models/face_recognition_sface/LICENSE",
+      "source": "opencv_zoo"
     },
     {
       "name": "object_detection_nanodet_2022nov.onnx",
@@ -33,11 +52,13 @@
       "size": 3800954,
       "license": "Apache-2.0",
       "upstream": "https://github.com/RangiLyu/nanodet",
-      "note": "NanoDet-Plus-m-1.5x 416, COCO; only the person class is used"
+      "note": "NanoDet-Plus-m-1.5x 416, COCO; only the person class is used",
+      "source": "opencv_zoo"
     },
     {
       "name": "object_detection_nanodet.LICENSE",
-      "path": "models/object_detection_nanodet/LICENSE"
+      "path": "models/object_detection_nanodet/LICENSE",
+      "source": "opencv_zoo"
     },
     {
       "name": "person_reid_youtu_2021nov_int8.onnx",
@@ -46,11 +67,51 @@
       "size": 26763574,
       "license": "Apache-2.0",
       "upstream": "https://github.com/ReID-Team/ReID_extra_testdata",
-      "note": "Licensed Apache-2.0 by opencv_zoo; the upstream repo itself carries no licence file"
+      "note": "Licensed Apache-2.0 by opencv_zoo; the upstream repo itself carries no licence file",
+      "source": "opencv_zoo"
     },
     {
       "name": "person_reid_youtureid.LICENSE",
-      "path": "models/person_reid_youtureid/LICENSE"
+      "path": "models/person_reid_youtureid/LICENSE",
+      "source": "opencv_zoo"
+    },
+    {
+      "name": "clip/vision_model_fp16.onnx",
+      "source": "clip",
+      "path": "onnx/vision_model_fp16.onnx",
+      "sha256": "35c4e0fb0aeee527dcde1693520b214a34424a786babd530f35366bad5844efd",
+      "size": 176080659,
+      "license": "MIT",
+      "upstream": "https://github.com/openai/CLIP",
+      "note": "CLIP ViT-B/32 image encoder, fp16 export by Xenova"
+    },
+    {
+      "name": "clip/text_model_fp16.onnx",
+      "source": "clip",
+      "path": "onnx/text_model_fp16.onnx",
+      "sha256": "df587ffbf248bf20d44fa6e16adc5ebc27ead691860e5333dbdaab5fd6bf3f6e",
+      "size": 127339794,
+      "license": "MIT",
+      "upstream": "https://github.com/openai/CLIP",
+      "note": "CLIP ViT-B/32 text encoder, fp16 export by Xenova; loaded only when searching"
+    },
+    {
+      "name": "clip/tokenizer.json",
+      "source": "clip",
+      "path": "tokenizer.json",
+      "sha256": "f7f3b7af117d467b58374797691a6438d3e6b9e9cef800dfd5dced7f697a90cd"
+    },
+    {
+      "name": "clip/tokenizer_config.json",
+      "source": "clip",
+      "path": "tokenizer_config.json",
+      "sha256": "60ba2912bc6344c94bc16bbdec27fa1209409167b6f2fdf3cfe9e65462ea3967"
+    },
+    {
+      "name": "clip/LICENSE",
+      "source": "openai_clip",
+      "path": "LICENSE",
+      "sha256": "987e63b32f6c89ff5160e429458a872ff048e6860b590a3912e938f9da8f14db"
     }
   ]
 }

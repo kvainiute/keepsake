@@ -4,8 +4,15 @@ import { createWorkerPool, defaultWorkerCount, type ImportProgress, importPhotos
 import { hasDirectoryPicker, photosFromFileList, pickFolderWithFsAccess } from './library/picker.ts'
 import { useLargeUrls } from './thumbs.ts'
 import ActionBar from './ActionBar.tsx'
+import DeleteLocalData from './DeleteLocalData.tsx'
 import Drawer from './Drawer.tsx'
 import PhotoPreview from './PhotoPreview.tsx'
+import PhotoSearch from './PhotoSearch.tsx'
+import ProgressSteps from './ProgressSteps.tsx'
+import { type Bytes, IMPORT_STEPS, overallFraction, SCAN_STEPS, scanPosition } from './progressSteps.ts'
+import { createClipWorker, type EmbedProgress, embedLibrary } from './search/clip.ts'
+import type { SearchHit } from './search/search.ts'
+import { getWordSearch, isPhone, setWordSearch } from './search/storage.ts'
 import UndoToast from './UndoToast.tsx'
 import { animateDrawerClosed } from './drawerControl.ts'
 import { createFaceWorker, type ScanProgress, scanLibrary } from './faces/scanner.ts'
@@ -23,7 +30,14 @@ import ScanOptions, { type ScanStatus } from './ScanOptions.tsx'
 import ScanStep from './ScanStep.tsx'
 import Stepper from './Stepper.tsx'
 import Suggestions from './Suggestions.tsx'
-import { addPhoto, clearLibrary, getThumb, listPhotos, openLibrary, type PhotoRecord } from './library/storage.ts'
+import {
+  addPhoto,
+  clearLibrary,
+  getThumb,
+  listPhotos,
+  openLibrary,
+  type PhotoRecord,
+} from './library/storage.ts'
 
 type Step = 'photos' | 'options' | 'scan' | 'results'
 
@@ -34,17 +48,26 @@ const STEPS: { id: Step; label: string }[] = [
   { id: 'results', label: 'Results' },
 ]
 
-const NO_STATUS: ScanStatus = { pending: { faces: 0, outfits: 0 }, mode: null, expected: null, people: 0 }
+const NO_BYTES: Bytes = { loaded: 0, total: 0 }
+
+const NO_STATUS: ScanStatus = { pending: { faces: 0, outfits: 0 }, mode: null, expected: null, people: 0, wordSearch: false }
 
 async function loadStatus(db: IDBDatabase): Promise<ScanStatus> {
-  const [faces, outfits, mode, expected, people] = await Promise.all([
+  const [faces, outfits, mode, expected, people, wordSearch] = await Promise.all([
     unscannedPhotoIds(db, 'faces'),
     unscannedPhotoIds(db, 'outfits'),
     getScanMode(db),
     getExpectedPeople(db),
     listPeople(db),
+    getWordSearch(db),
   ])
-  return { pending: { faces: faces.length, outfits: outfits.length }, mode, expected, people: people.length }
+  return {
+    pending: { faces: faces.length, outfits: outfits.length },
+    mode,
+    expected,
+    people: people.length,
+    wordSearch: wordSearch ?? !isPhone(),
+  }
 }
 
 export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () => void }> } = {}) {
@@ -63,6 +86,10 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
   const [scan, setScan] = useState<ScanProgress | null>(null)
   const [scanError, setScanError] = useState('')
   const [stopper, setStopper] = useState<AbortController | null>(null)
+  const [hits, setHits] = useState<SearchHit[] | null>(null)
+  const [searchIndex, setSearchIndex] = useState<EmbedProgress | null>(null)
+  const [faceBytes, setFaceBytes] = useState<Bytes>(NO_BYTES)
+  const [clipBytes, setClipBytes] = useState<Bytes>(NO_BYTES)
 
   useEffect(() => {
     let opened: IDBDatabase | undefined
@@ -114,8 +141,19 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
     setStopper(stop)
     setScan(null)
     setScanError('')
+    setSearchIndex(null)
+    setFaceBytes(NO_BYTES)
+    setClipBytes(NO_BYTES)
     setStep('scan')
-    const worker = createFaceWorker()
+    const worker = createFaceWorker(setFaceBytes)
+    // Search embeddings are made alongside; if they fail, search makes them on first use instead.
+    const clip = status.wordSearch ? createClipWorker(setClipBytes) : null
+    const indexing = clip
+      ? Promise.all([
+          embedLibrary(db, clip.embedImage, setSearchIndex, stop.signal),
+          clip.prefetchText(),
+        ]).catch(() => null)
+      : null
     let failedAll = false
     try {
       const result = await scanLibrary(db, worker.detect, setScan, status.mode, stop.signal)
@@ -126,6 +164,9 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
       setScanError('Face grouping stopped unexpectedly.')
     } finally {
       worker.dispose()
+      if (failedAll) stop.abort()
+      await indexing
+      clip?.dispose()
       setStopper(null)
       onChange()
     }
@@ -142,6 +183,8 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
     onChange()
   }
 
+  const byId = new Map(photos.map((p) => [p.id, p]))
+  const shown = hits ? hits.flatMap((h) => byId.get(h.id) ?? []) : photos
   const selected = open?.kind === 'photo' ? open.id : null
   const selectedPhoto = photos.find((p) => p.id === selected)
   const closeDrawer = useCallback(() => setOpen(null), [])
@@ -188,6 +231,9 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
   }
 
   const scanning = stopper !== null
+  const download = { loaded: faceBytes.loaded + clipBytes.loaded, total: faceBytes.total + clipBytes.total }
+  const scanFraction = overallFraction(SCAN_STEPS, scanPosition(download, scan, searchIndex))
+  const importPercent = progress && progress.total > 0 ? Math.floor((progress.done / progress.total) * 100) : 0
   const reachable: Record<Step, boolean> = {
     photos: !scanning,
     options: !scanning && !busy && photos.length > 0,
@@ -197,11 +243,11 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
   const current = step ?? 'photos'
   const scanned = status.mode !== null && status.pending[status.mode] === 0 && status.people > 0
   const details: Record<Step, string> = {
-    photos: busy && progress ? `Adding ${progress.done} of ${progress.total}` : photos.length > 0 ? `${photos.length} photos` : 'Add a folder',
+    photos: busy ? `Adding… ${importPercent}%` : photos.length > 0 ? `${photos.length} photos` : 'Add a folder',
     options: status.mode
       ? `${status.mode === 'faces' ? 'Faces only' : 'Faces + outfits'}${status.expected ? ` · about ${status.expected}` : ''}`
       : 'Choose how',
-    scan: scanning && scan ? `${scan.done} of ${scan.total}` : scanned ? 'Done' : 'Not yet',
+    scan: scanning ? `${Math.floor(scanFraction * 100)}%` : scanned ? 'Done' : 'Not yet',
     results: status.people > 0 ? `${status.people} people` : 'Not yet',
   }
 
@@ -210,7 +256,7 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
       <Stepper
         current={current}
         busy={busy || scanning}
-        progress={current === 'scan' && scan && scan.total > 0 ? scan.done / scan.total : 0}
+        progress={current === 'scan' ? scanFraction : 0}
         onSelect={(id) => setStep(id as Step)}
         steps={STEPS.map((s) => ({ ...s, detail: details[s.id], reachable: reachable[s.id] }))}
       />
@@ -251,11 +297,14 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
             />
           </div>
           <p className="hint">Photos are read and stored only in this browser on this device.</p>
-          {progress && (
+          {busy && (
+            <ProgressSteps steps={IMPORT_STEPS} position={{ current: 'add', fraction: progress && progress.total > 0 ? progress.done / progress.total : 0 }} />
+          )}
+          {!busy && progress && (progress.duplicates > 0 || progress.failed > 0) && (
             <p className="hint">
-              {progress.done} / {progress.total} processed · {progress.added} added
-              {progress.duplicates > 0 && ` · ${progress.duplicates} already in library`}
-              {progress.failed > 0 && ` · ${progress.failed} could not be read`}
+              {progress.duplicates > 0 && `${progress.duplicates} already in library`}
+              {progress.duplicates > 0 && progress.failed > 0 && ' · '}
+              {progress.failed > 0 && `${progress.failed} could not be read`}
             </p>
           )}
           {error && <p className="error">{error}</p>}
@@ -271,7 +320,7 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
       )}
       {current === 'photos' && photos.length > 0 && (
         <ActionBar
-          title={busy ? `Adding photos… ${progress ? `${progress.done} of ${progress.total}` : ''}` : `${photos.length} photos ready`}
+          title={busy ? `Adding photos… ${importPercent}%` : `${photos.length} photos ready`}
           detail={busy ? 'You can continue once they are in.' : 'Next, choose how to find the people in them.'}
         >
           <button type="button" onClick={() => setStep('options')} disabled={busy}>
@@ -286,6 +335,7 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
           photoCount={photos.length}
           onMode={(m) => saveOption(() => setScanMode(db, m))}
           onExpected={(n) => saveOption(() => setExpectedPeople(db, n))}
+          onWordSearch={(on) => saveOption(() => setWordSearch(db, on))}
           onStart={findPeople}
           onResults={() => setStep('results')}
           onBack={() => setStep('photos')}
@@ -293,7 +343,15 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
       )}
 
       {current === 'scan' && db && (
-        <ScanStep db={db} photos={photos} progress={scan} error={scanError} onStop={() => stopper?.abort()} />
+        <ScanStep
+          db={db}
+          photos={photos}
+          progress={scan}
+          searchIndex={searchIndex}
+          download={download}
+          error={scanError}
+          onStop={() => stopper?.abort()}
+        />
       )}
 
       {current === 'results' && db && (
@@ -314,8 +372,16 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
               <h2>Photos</h2>
               <span className="hint">Choose a photo to see who is in it</span>
             </div>
+            <PhotoSearch
+              db={db}
+              photoCount={photos.length}
+              revision={revision}
+              wordSearch={status.wordSearch}
+              onWordSearch={(on) => saveOption(() => setWordSearch(db, on))}
+              onResults={setHits}
+            />
             <ul className="grid">
-              {photos.map((p) => (
+              {shown.map((p) => (
                 <Thumb
                   key={p.id}
                   db={db}
@@ -333,6 +399,8 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
           )}
         </>
       )}
+
+      <DeleteLocalData db={db} disabled={busy || scanning} />
     </div>
   )
 }

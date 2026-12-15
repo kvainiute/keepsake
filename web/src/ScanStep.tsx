@@ -1,21 +1,30 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import ProgressSteps from './ProgressSteps.tsx'
+import { type Bytes, SCAN_STEPS, scanPosition } from './progressSteps.ts'
 import { FaceImage } from './Crops.tsx'
 import { groupNewFaces } from './faces/cluster.ts'
 import { MIN_FACE_PX } from './faces/protocol.ts'
 import type { ScanProgress } from './faces/scanner.ts'
 import { type FaceRecord, listFaces } from './faces/storage.ts'
 import type { PhotoRecord } from './library/storage.ts'
+import type { EmbedProgress } from './search/clip.ts'
 import { largestFace, useFaceUrls } from './thumbs.ts'
 
-type Props = { db: IDBDatabase; photos: PhotoRecord[]; progress: ScanProgress | null; error: string; onStop: () => void }
+type Props = {
+  db: IDBDatabase
+  photos: PhotoRecord[]
+  progress: ScanProgress | null
+  searchIndex: EmbedProgress | null
+  download: Bytes
+  error: string
+  onStop: () => void
+}
 
 const PREVIEW_EVERY_MS = 1500
 const PREVIEW_GROUPS = 40
 
-export default function ScanStep({ db, photos, progress, error, onStop }: Props) {
+export default function ScanStep({ db, photos, progress, searchIndex, download, error, onStop }: Props) {
   const [groups, setGroups] = useState<FaceRecord[][]>([])
-  const [remaining, setRemaining] = useState<number | null>(null)
-  const started = useRef(0)
   const last = useRef(0)
   const urls = useFaceUrls(db)
   const photoById = useMemo(() => new Map(photos.map((p) => [p.id, p])), [photos])
@@ -23,13 +32,7 @@ export default function ScanStep({ db, photos, progress, error, onStop }: Props)
   const done = progress?.done ?? 0
   const total = progress?.total ?? 0
   const finished = total > 0 && done === total
-
-  useEffect(() => {
-    const now = performance.now()
-    if (done === 0) started.current = now
-    else if (!finished) setRemaining(Math.round(((total - done) * (now - started.current)) / done / 1000))
-    else setRemaining(null)
-  }, [done, total, finished])
+  const position = scanPosition(download, progress, searchIndex)
 
   useEffect(() => {
     const now = performance.now()
@@ -46,15 +49,8 @@ export default function ScanStep({ db, photos, progress, error, onStop }: Props)
 
   return (
     <section className="card step-card">
-      <h2>{finished ? 'Grouping faces…' : 'Finding people'}</h2>
-      <progress className="scan-bar" value={done} max={Math.max(total, 1)} />
-      <p className="scan-stats">
-        <strong>
-          {done} / {total} photos
-        </strong>
-        {done === 0 && <span className="hint"> · loading the models</span>}
-        {remaining !== null && <span className="hint"> · {remaining < 60 ? `${remaining} s` : `${Math.round(remaining / 60)} min`} left</span>}
-      </p>
+      <h2>Finding people</h2>
+      <ProgressSteps steps={SCAN_STEPS} position={position} />
       {progress && (
         <p className="hint">
           {progress.faces} faces
@@ -86,7 +82,7 @@ export default function ScanStep({ db, photos, progress, error, onStop }: Props)
         </>
       )}
 
-      {!finished && (
+      {position.current !== 'group' && (
         <div className="step-actions">
           <button type="button" className="link" onClick={onStop}>
             Stop

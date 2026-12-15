@@ -905,6 +905,18 @@ button.picker-trigger.is-compact.is-open {
   gap: 24px;
 }
 
+.local-data {
+  margin: 0;
+  text-align: center;
+}
+
+.local-data-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
+}
+
 .stepper ol {
   --dot: 28px;
   position: relative;
@@ -1826,4 +1838,141 @@ button.ghost kbd {
   .photo-preview {
     animation: none;
   }
+}
+
+.photo-search {
+  display: grid;
+  gap: 8px;
+  padding: 12px 16px 0;
+}
+
+.photo-search-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.photo-search-input {
+  max-width: 420px;
+  flex-basis: 280px;
+}
+
+.photo-search-status {
+  margin: 0;
+}
+
+.photo-search-status .hint {
+  margin: 6px 0 0;
+}
+
+.photo-search-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-group);
+  font-size: 14px;
+}
+
+.photo-search-offer p {
+  margin: 0;
+  display: grid;
+  gap: 2px;
+  flex: 1 1 260px;
+}
+
+.photo-search-offer-actions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.photo-search + .grid {
+  padding-top: 12px;
+}
+
+.progress-steps {
+  display: grid;
+  gap: 8px;
+}
+
+.progress-steps-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin: 0;
+  font-size: 14px;
+}
+
+.progress-steps-percent {
+  color: var(--label-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.progress-steps-bar,
+.progress-steps-labels {
+  display: flex;
+  gap: 4px;
+}
+
+.progress-steps-segment {
+  flex-basis: 0;
+  height: 10px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--fill);
+}
+
+.progress-steps-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.3s ease;
+}
+
+.progress-steps-segment.is-waiting {
+  animation: progress-steps-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes progress-steps-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.progress-steps-labels {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+  color: var(--label-2);
+}
+
+.progress-steps-labels li {
+  flex-basis: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.progress-steps-labels .is-done {
+  color: var(--label);
+}
+
+.progress-steps-labels .is-current {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.progress-steps-note {
+  margin: 0;
+}
+
+.library > .progress-steps {
+  padding: 12px 16px 0;
 }
