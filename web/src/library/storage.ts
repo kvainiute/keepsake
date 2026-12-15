@@ -138,6 +138,21 @@ export async function clearLibrary(db: IDBDatabase): Promise<void> {
   await done(tx)
 }
 
+// Everything this site keeps in the browser, id counters included. The sign-in cookie is left alone.
+export async function deleteLocalData(db: IDBDatabase | null, name = DB_NAME): Promise<void> {
+  db?.close()
+  await new Promise<void>((resolve, reject) => {
+    const del = indexedDB.deleteDatabase(name)
+    del.onsuccess = () => resolve()
+    del.onerror = () => reject(del.error)
+  })
+  localStorage.clear()
+  sessionStorage.clear()
+  if ('caches' in globalThis) {
+    for (const key of await caches.keys()) await caches.delete(key)
+  }
+}
+
 const dedupKeys = new WeakMap<IDBDatabase, Promise<CryptoKey>>()
 
 // Duplicates are matched on an HMAC under a random per-browser key, so the stored value can't be

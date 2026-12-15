@@ -4,7 +4,7 @@ from fastapi.responses import JSONResponse
 
 from server import __version__
 from server.privacy_logging import configure_logging, log_event
-from server.routers import agent, auth, billing, health, me
+from server.routers import agent, auth, billing, device, health, me
 
 configure_logging()
 
@@ -43,5 +43,5 @@ async def unhandled_errors(request: Request, call_next):
         return JSONResponse(status_code=500, content={"detail": "internal_error"})
 
 
-for router in (health.router, auth.router, billing.router, me.router, agent.router):
+for router in (health.router, auth.router, billing.router, me.router, agent.router, device.router):
     app.include_router(router, prefix="/api")

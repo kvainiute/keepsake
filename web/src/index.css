@@ -905,6 +905,18 @@ button.picker-trigger.is-compact.is-open {
   gap: 24px;
 }
 
+.local-data {
+  margin: 0;
+  text-align: center;
+}
+
+.local-data-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
+}
+
 .stepper ol {
   --dot: 28px;
   position: relative;

@@ -4,6 +4,7 @@ import { createWorkerPool, defaultWorkerCount, type ImportProgress, importPhotos
 import { hasDirectoryPicker, photosFromFileList, pickFolderWithFsAccess } from './library/picker.ts'
 import { useLargeUrls } from './thumbs.ts'
 import ActionBar from './ActionBar.tsx'
+import DeleteLocalData from './DeleteLocalData.tsx'
 import Drawer from './Drawer.tsx'
 import PhotoPreview from './PhotoPreview.tsx'
 import PhotoSearch from './PhotoSearch.tsx'
@@ -29,7 +30,14 @@ import ScanOptions, { type ScanStatus } from './ScanOptions.tsx'
 import ScanStep from './ScanStep.tsx'
 import Stepper from './Stepper.tsx'
 import Suggestions from './Suggestions.tsx'
-import { addPhoto, clearLibrary, getThumb, listPhotos, openLibrary, type PhotoRecord } from './library/storage.ts'
+import {
+  addPhoto,
+  clearLibrary,
+  getThumb,
+  listPhotos,
+  openLibrary,
+  type PhotoRecord,
+} from './library/storage.ts'
 
 type Step = 'photos' | 'options' | 'scan' | 'results'
 
@@ -391,6 +399,8 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
           )}
         </>
       )}
+
+      <DeleteLocalData db={db} disabled={busy || scanning} />
     </div>
   )
 }
