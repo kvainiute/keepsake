@@ -407,3 +407,12 @@ button.day-check:hover {
   border-radius: 8px;
 }
 
+
+.day-timeline .day-photo {
+  cursor: grab;
+}
+
+.day-timeline.carrying,
+.day-timeline.carrying .day-photo {
+  cursor: grabbing;
+}

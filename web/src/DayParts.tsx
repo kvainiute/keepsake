@@ -35,12 +35,11 @@ type Props = {
 // A press becomes a sweep (select a range) or a carry (move the selection to a part) once the pointer moves.
 type Gesture =
   | { kind: 'sweep'; start: string; base: Set<string>; x: number; y: number; active: boolean }
-  | { kind: 'carry'; x: number; y: number; active: boolean }
+  | { kind: 'carry'; ids: string[]; x: number; y: number; active: boolean }
 
 const EDGE = 48
 
 const MOVE_PX = 6
-const HOLD_MS = 350
 const TILE_SIZES = { Small: 64, Medium: 104, Large: 160 }
 type TileSize = keyof typeof TILE_SIZES
 const TILE_SIZE = 'keepsake.photoSize'
@@ -56,6 +55,7 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [anchor, setAnchor] = useState<string | null>(null)
   const [gesture, setGesture] = useState<Gesture | null>(null)
+  const carried = new Set(gesture?.kind === 'carry' ? gesture.ids : [])
   const [carryOver, setCarryOver] = useState<string | null>(null)
   const [pointerAt, setPointerAt] = useState({ x: 0, y: 0 })
   const [drafts, setDrafts] = useState<Record<string, string>>({})
@@ -68,7 +68,6 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
   const thumb = useThumbUrls(db)
   const pointer = useRef({ x: 0, y: 0 })
   const swallowClick = useRef(false)
-  const hold = useRef<ReturnType<typeof setTimeout>>(undefined)
   const [insertAt, setInsertAt] = useState<{ photo: string; side: 'before' | 'after' } | null>(null)
 
   useEffect(() => {
@@ -109,23 +108,22 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
     const move = (e: globalThis.PointerEvent) => {
       pointer.current = { x: e.clientX, y: e.clientY }
       if (!gesture.active && Math.hypot(e.clientX - gesture.x, e.clientY - gesture.y) > MOVE_PX) {
-        clearTimeout(hold.current)
         setGesture({ ...gesture, active: true })
       }
     }
     const end = (e: globalThis.PointerEvent) => {
       if (gesture.active) {
         swallowClick.current = true
+        setTimeout(() => (swallowClick.current = false))
         if (gesture.kind === 'carry') {
           const to = partAt(e.clientX, e.clientY)
-          const ids = [...selected]
+          const ids = gesture.ids
           const at = insertionAt(e.clientX, e.clientY)
           const target = day?.parts.find((p) => p.id === (at?.part ?? to))
           if (at) void change(() => placePhotos(db, ids, at.part, at.before), true)
           else if (to && target && ids.some((id) => !target.photoIds.includes(id))) void change(() => movePhotosToPart(db, ids, to), true)
         }
       }
-      clearTimeout(hold.current)
       setGesture(null)
       setCarryOver(null)
       setInsertAt(null)
@@ -170,11 +168,11 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
     const el = document.elementFromPoint(x, y)?.closest<HTMLElement>('.day-timeline [data-photo]')
     const photo = el?.dataset.photo
     const part = el?.closest<HTMLElement>('[data-part]')?.dataset.part
-    if (!el || !photo || !part || selected.has(photo)) return null
+    if (!el || !photo || !part || carried.has(photo)) return null
     const r = el.getBoundingClientRect()
     const side = x < r.left + r.width / 2 ? 'before' : 'after'
     const ids = day?.parts.find((p) => p.id === part)?.photoIds ?? []
-    const before = side === 'before' ? photo : (ids.slice(ids.indexOf(photo) + 1).find((id) => !selected.has(id)) ?? null)
+    const before = side === 'before' ? photo : (ids.slice(ids.indexOf(photo) + 1).find((id) => !carried.has(id)) ?? null)
     return { part, before, photo, side }
   }
 
@@ -219,20 +217,19 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
       return
     }
     pointer.current = { x: e.clientX, y: e.clientY }
-    const canCarry = day?.parts.length && !hits
-    if (canCarry && selected.has(id) && !(e.metaKey || e.ctrlKey)) {
-      setGesture({ kind: 'carry', x: e.clientX, y: e.clientY, active: false })
+    if (!day?.parts.length || hits || e.metaKey || e.ctrlKey) {
+      sweepFrom(e, id)
       return
     }
+    const ids = selected.has(id) ? timeline.filter((x) => selected.has(x)) : [id]
+    setGesture({ kind: 'carry', ids, x: e.clientX, y: e.clientY, active: false })
+  }
+
+  function sweepFrom(e: PointerEvent, id: string) {
+    if (e.button !== 0) return
+    e.preventDefault()
+    pointer.current = { x: e.clientX, y: e.clientY }
     setGesture({ kind: 'sweep', start: id, base: new Set(selected), x: e.clientX, y: e.clientY, active: false })
-    if (!canCarry) return
-    const [x, y] = [e.clientX, e.clientY]
-    hold.current = setTimeout(() => {
-      setSelected(new Set([...selected, id]))
-      swallowClick.current = true
-      setGesture({ kind: 'carry', x, y, active: true })
-      setPointerAt(pointer.current)
-    }, HOLD_MS)
   }
 
   function activate(e: MouseEvent, id: string) {
@@ -291,11 +288,12 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
   const tile = (id: string) => (
     <li
       key={id}
+      data-photo={id}
       className={
         [
           selected.has(id) && 'selected',
           openId === id && 'open',
-          carrying && selected.has(id) && 'carried',
+          carrying && carried.has(id) && 'carried',
           carrying && insertAt?.photo === id && `insert-${insertAt.side}`,
         ]
           .filter(Boolean)
@@ -305,7 +303,6 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
       <button
         type="button"
         className="day-photo"
-        data-photo={id}
         aria-label={selected.size ? `${selected.has(id) ? 'Deselect' : 'Select'} ${id}` : `Open ${id}`}
         onPointerDown={(e) => press(e, id)}
         onClick={(e) => activate(e, id)}
@@ -317,8 +314,15 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
         className="day-check"
         aria-label={`${selected.has(id) ? 'Deselect' : 'Select'} ${id}`}
         aria-pressed={selected.has(id)}
-        onPointerDown={(e) => e.stopPropagation()}
+        onPointerDown={(e) => {
+          e.stopPropagation()
+          sweepFrom(e, id)
+        }}
         onClick={(e) => {
+          if (swallowClick.current) {
+            swallowClick.current = false
+            return
+          }
           if (e.shiftKey && anchor) setSelected(new Set([...selected, ...between(anchor, id)]))
           else toggle(id)
         }}
@@ -337,7 +341,7 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
         <span className="hint">
           {hits
             ? `${hits.length} ${hits.length === 1 ? 'match' : 'matches'}`
-            : `${timeline.length} photos${parts.length ? ` in ${parts.length} parts of the day` : ''}. Click to open, drag across to select, hold to move.`}
+            : `${timeline.length} photos${parts.length ? ` in ${parts.length} parts of the day` : ''}. Drag a photo to move it. Drag from a photo’s circle to select several.`}
         </span>
         <span className="toggle-group day-size" role="radiogroup" aria-label="Photo size">
           {(Object.keys(TILE_SIZES) as TileSize[]).map((k) => (
@@ -443,7 +447,7 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
               ))}
             </ol>
             <p className="hint day-outline-hint">
-              {carrying ? 'Drop between photos to place them there, or on a part to add them at its end.' : 'Drag parts to reorder. Hold a photo, or drag selected ones, to move it between photos or onto a part.'}
+              {carrying ? 'Drop between photos to place them there, or on a part to add them at its end.' : 'Drag parts to reorder. Drop photos on a part to add them at its end.'}
             </p>
           </nav>
           <div className={['day-timeline', gesture?.kind === 'sweep' && gesture.active && 'sweeping', carrying && 'carrying'].filter(Boolean).join(' ')}>
@@ -491,7 +495,7 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
       )}
       {carrying && (
         <div className="day-carry" style={{ left: pointerAt.x + 14, top: pointerAt.y + 14 }}>
-          Move {selected.size === 1 ? 'photo' : `${selected.size} photos`}
+          Move {carried.size === 1 ? 'photo' : `${carried.size} photos`}
           {carryOver && ` to ${name(parts.find((p) => p.id === carryOver) ?? parts[0], parts.findIndex((p) => p.id === carryOver))}`}
         </div>
       )}
