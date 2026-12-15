@@ -1,6 +1,7 @@
 [project]
 name = "keepsake"
 version = "0.1.0"
+license = "FSL-1.1-ALv2"
 requires-python = ">=3.12"
 # Vercel installs the function's dependencies from this list.
 dependencies = [
