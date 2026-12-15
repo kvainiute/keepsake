@@ -315,7 +315,7 @@ button.link:hover {
 
 /* Signed-in shell */
 .shell {
-  max-width: 1040px;
+  max-width: 1600px;
   margin: 0 auto;
   padding: 0 var(--gutter) 48px;
 }

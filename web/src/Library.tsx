@@ -1,4 +1,4 @@
-import { type ComponentType, type DragEvent, useCallback, useEffect, useRef, useState } from 'react'
+import { type ComponentType, type DragEvent, useCallback, useMemo, useEffect, useRef, useState } from 'react'
 import { photosFromDrop } from './library/drop.ts'
 import { createWorkerPool, defaultWorkerCount, type ImportProgress, importPhotos } from './library/importer.ts'
 import { hasDirectoryPicker, originalHandle, photosFromFileList, pickFolderWithFsAccess } from './library/picker.ts'
@@ -193,8 +193,7 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
     onChange()
   }
 
-  const byId = new Map(photos.map((p) => [p.id, p]))
-  const shown = hits ? hits.flatMap((h) => byId.get(h.id) ?? []) : photos
+  const photoIds = useMemo(() => photos.map((p) => p.id), [photos])
   const selected = open?.kind === 'photo' ? open.id : null
   const selectedPhoto = photos.find((p) => p.id === selected)
   const closeDrawer = useCallback(() => setOpen(null), [])
@@ -379,32 +378,25 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
             open={open?.kind === 'person' ? open.id : null}
             onOpen={openPerson}
           />
-          <DayParts db={db} photoCount={photos.length} revision={revision} wordSearch={status.wordSearch} />
-          <section className="card library">
-            <div className="library-bar">
-              <h2>Photos</h2>
-              <span className="hint">Choose a photo to see who is in it</span>
-            </div>
-            <PhotoSearch
-              db={db}
-              photoCount={photos.length}
-              revision={revision}
-              wordSearch={status.wordSearch}
-              onWordSearch={(on) => saveOption(() => setWordSearch(db, on))}
-              onResults={setHits}
-            />
-            <ul className="grid">
-              {shown.map((p) => (
-                <Thumb
-                  key={p.id}
-                  db={db}
-                  photo={p}
-                  selected={p.id === selected}
-                  onSelect={() => (p.id === selected ? animateDrawerClosed() : setOpen({ kind: 'photo', id: p.id }))}
-                />
-              ))}
-            </ul>
-          </section>
+          <DayParts
+            db={db}
+            photoIds={photoIds}
+            revision={revision}
+            wordSearch={status.wordSearch}
+            hits={hits ? hits.map((h) => h.id) : null}
+            openId={selected}
+            onOpen={(id) => (id === selected ? animateDrawerClosed() : setOpen({ kind: 'photo', id }))}
+            search={
+              <PhotoSearch
+                db={db}
+                photoCount={photos.length}
+                revision={revision}
+                wordSearch={status.wordSearch}
+                onWordSearch={(on) => saveOption(() => setWordSearch(db, on))}
+                onResults={setHits}
+              />
+            }
+          />
           {selectedPhoto && (
             <Drawer title={selectedPhoto.id} detail={selectedPhoto.takenAt.replace('T', ' ')} onClose={closeDrawer}>
               <SelectedPhoto db={db} photo={selectedPhoto} photos={photos} revision={revision} onChange={onChange} />

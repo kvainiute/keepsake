@@ -3,15 +3,18 @@
 }
 
 .day-timeline {
-  max-height: 75vh;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  border: 1px solid var(--separator);
-  border-radius: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px;
 }
 
-.day-part + .day-part {
-  border-top: 1px solid var(--separator);
+.day-part {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--separator);
+  border-radius: 10px;
 }
 
 .day-part.skipped .day-grid {
@@ -31,14 +34,39 @@
   border-bottom: 1px solid var(--separator);
 }
 
-.day-head input:not([type]) {
+.day-head {
+  border-radius: 10px 10px 0 0;
+}
+
+.day-name {
   font: inherit;
   font-weight: 600;
-  padding: 5px 10px;
-  border: 1px solid var(--separator);
+  min-width: 10rem;
+  padding: 4px 8px;
+  border: 1px solid transparent;
   border-radius: 8px;
-  min-width: 12rem;
+  background: transparent;
+  color: var(--label);
   cursor: text;
+}
+
+.day-name:hover {
+  border-color: var(--separator);
+}
+
+.day-name:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  background: var(--bg);
+}
+
+.day-count {
+  font-size: 13px;
+}
+
+.day-note {
+  margin: 0 0 10px;
 }
 
 .day-include {
@@ -54,37 +82,7 @@
 }
 
 .day-more {
-  position: relative;
   margin-left: auto;
-}
-
-.day-more summary {
-  list-style: none;
-  cursor: pointer;
-  padding: 2px 10px;
-  border-radius: 6px;
-  color: var(--label-2);
-  font-size: 18px;
-  line-height: 1;
-}
-
-.day-more summary::-webkit-details-marker {
-  display: none;
-}
-
-.day-menu {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 4px);
-  z-index: 4;
-  display: grid;
-  gap: 6px;
-  padding: 8px 12px;
-  white-space: nowrap;
-  background: var(--bg);
-  border: 1px solid var(--separator);
-  border-radius: 8px;
-  box-shadow: 0 6px 20px rgb(0 0 0 / 12%);
 }
 
 .day-grid {
@@ -92,8 +90,35 @@
   margin: 0;
   padding: 8px 12px 12px;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(104px, 112px));
   gap: 6px;
+}
+
+.day-flat {
+  padding: 0;
+}
+
+.day-part.carry-target {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.day-timeline.carrying .day-part {
+  transition: background 0.1s;
+}
+
+.day-carry {
+  position: fixed;
+  z-index: 60;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
 }
 
 .day-grid li {
@@ -108,25 +133,54 @@
 }
 
 .day-grid li.selected img {
-  opacity: 0.75;
+  transform: scale(0.9);
 }
 
-.day-grid li.selected::after {
-  content: '✓';
+.day-grid li.open {
+  outline: 3px solid var(--label);
+  outline-offset: -3px;
+}
+
+.day-grid li.carried {
+  opacity: 0.35;
+}
+
+.day-photo img {
+  transition: transform 0.12s ease;
+}
+
+button.day-check,
+button.day-check:hover {
   position: absolute;
   top: 6px;
-  right: 6px;
+  left: 6px;
+  z-index: 1;
+  min-height: 0;
   width: 22px;
   height: 22px;
-  display: grid;
-  place-items: center;
+  padding: 0;
   border-radius: 50%;
+  border: 1.5px solid #fff;
+  background: rgba(0, 0, 0, 0.25);
+  color: transparent;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  opacity: 0;
+  transform: none;
+  transition: opacity 0.12s;
+}
+
+.day-grid li:hover .day-check,
+.day-check:focus-visible,
+.day-parts.selecting .day-check {
+  opacity: 1;
+}
+
+.day-grid li.selected .day-check {
+  border-color: var(--accent);
   background: var(--accent);
   color: #fff;
-  font-size: 13px;
-  font-weight: 700;
-  pointer-events: none;
 }
+
 
 .day-photo,
 .day-photo:hover {
@@ -153,7 +207,8 @@
 
 .day-selection {
   position: sticky;
-  bottom: 0;
+  bottom: 16px;
+  box-shadow: var(--shadow-window);
   z-index: 3;
   display: flex;
   flex-wrap: wrap;
@@ -204,12 +259,17 @@ button.day-grip:hover {
   opacity: 0.4;
 }
 
+.day-timeline.reordering .day-part {
+  flex-basis: auto !important;
+  flex-grow: 0;
+}
+
 .day-part.drop-before {
-  box-shadow: inset 0 3px 0 var(--accent);
+  box-shadow: -4px 0 0 var(--accent);
 }
 
 .day-part.drop-after {
-  box-shadow: inset 0 -3px 0 var(--accent);
+  box-shadow: 4px 0 0 var(--accent);
 }
 
 .day-add-to {
