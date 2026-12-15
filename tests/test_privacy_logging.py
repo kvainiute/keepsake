@@ -182,3 +182,172 @@ def test_unhandled_error_logs_nothing_personal(https_client, outbox, monkeypatch
     assert "server.unhandled" in captured.out
     assert CANARY_EMAIL not in res.text
     assert CANARY_EMAIL not in captured.out + captured.err
+
+
+AGENT_CANARY_NAME = "Zzcanaryjane"
+AGENT_CANARY_FILE = "ZZ_CANARY_IMG_0001.jpg"
+
+
+def _agent_db_dump() -> str:
+    from sqlalchemy import select
+
+    from server.db import _session_factory
+    from server.models import AgentRun, AgentStep
+
+    with _session_factory()() as s:
+        rows = [*s.scalars(select(AgentStep)), *s.scalars(select(AgentRun))]
+        return json.dumps(
+            [{c.name: getattr(r, c.name) for c in r.__table__.columns} for r in rows], default=str
+        )
+
+
+def test_agent_rejects_names_and_files_without_logging_or_storing_them(https_client, monkeypatch, capsys):
+    from server.routers import agent
+    from tests.agent_helpers import SUMMARY, ScriptedModel, reply, search, sign_in
+
+    sign_in(https_client, monkeypatch, credits=2, email=CANARY_EMAIL)
+    scripted = ScriptedModel(reply(search()))
+    monkeypatch.setattr(agent, "call_model", scripted)
+
+    bad_start = [
+        {"instruction": f"album for {AGENT_CANARY_NAME} and P3", "library_summary": SUMMARY},
+        {"instruction": f"start with {AGENT_CANARY_FILE}", "library_summary": SUMMARY},
+        {"instruction": "album for P3", "library_summary": {"photos": 3, "people": {AGENT_CANARY_NAME: 3}}},
+        {"instruction": f"{AGENT_CANARY_NAME} wants an album with P3", "library_summary": SUMMARY},
+        {"instruction": f"album for P3. {AGENT_CANARY_NAME} too", "library_summary": SUMMARY},
+    ]
+    responses = [https_client.post("/api/agent/runs", json=b) for b in bad_start]
+
+    run_id = https_client.post(
+        "/api/agent/runs", json={"instruction": "album for P3", "library_summary": SUMMARY}
+    ).json()["run_id"]
+    for content in (
+        {"photos": [{"id": "photo_1", "name": AGENT_CANARY_NAME}]},
+        {"photos": [{"id": "photo_1", "person_ids": [AGENT_CANARY_NAME.lower()]}]},
+        {"photos": [{"id": "photo_1", "scenes": [AGENT_CANARY_NAME.lower()]}]},
+        {"file": AGENT_CANARY_FILE},
+    ):
+        responses.append(
+            https_client.post(
+                f"/api/agent/runs/{run_id}/steps",
+                json={"tool_results": [{"tool_call_id": "toolu_1", "content": content}]},
+            )
+        )
+
+    captured = capsys.readouterr()
+    out = captured.out + captured.err
+    assert all(r.status_code == 422 for r in responses)
+    assert "agent.run.started" in out and "agent.step.completed" in out
+    stored = _agent_db_dump()
+    sent = json.dumps(scripted.calls)
+    for canary in (AGENT_CANARY_NAME, AGENT_CANARY_NAME.lower(), AGENT_CANARY_FILE, CANARY_EMAIL):
+        assert canary not in out
+        assert canary not in stored
+        assert canary not in sent
+        assert all(canary not in r.text for r in responses)
+
+
+def test_agent_logs_no_instruction_or_plan(https_client, monkeypatch, capsys):
+    from server.routers import agent
+    from tests.agent_helpers import SUMMARY, ScriptedModel, photos_result, reply, search, sign_in, submit
+
+    sign_in(https_client, monkeypatch)
+    instruction = "album for P3 zzcanaryinstruction skip dancing"
+    monkeypatch.setattr(
+        agent,
+        "call_model",
+        ScriptedModel(reply(search()), reply(submit(("full", ["photo_2"])))),
+    )
+    run_id = https_client.post(
+        "/api/agent/runs", json={"instruction": instruction, "library_summary": SUMMARY}
+    ).json()["run_id"]
+    done = https_client.post(f"/api/agent/runs/{run_id}/steps", json={"tool_results": [photos_result()]})
+    assert done.json()["status"] == "done"
+
+    out = capsys.readouterr().out
+    assert "agent.run.done" in out
+    for secret in ("zzcanaryinstruction", "photo_2", "ceremony", "toolu_1"):
+        assert secret not in out
+
+
+def test_agent_model_error_logs_no_provider_message(https_client, monkeypatch, capsys):
+    import anthropic
+    import httpx
+
+    from server.routers import agent
+    from tests.agent_helpers import SUMMARY, credits_left, sign_in
+
+    user_id = sign_in(https_client, monkeypatch)
+    sent: dict = {}
+
+    class FakeMessages:
+        def create(self, **kwargs):
+            sent.update(kwargs)
+            request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+            raise anthropic.BadRequestError(
+                f"messages.0: could not parse {AGENT_CANARY_NAME}",
+                response=httpx.Response(400, request=request),
+                body={"error": {"message": AGENT_CANARY_NAME}},
+            )
+
+    class FakeClient:
+        def __init__(self, **_):
+            self.beta = type("Beta", (), {"messages": FakeMessages()})()
+
+    monkeypatch.setattr(agent.anthropic, "Anthropic", FakeClient)
+    res = https_client.post(
+        "/api/agent/runs", json={"instruction": "album for P3", "library_summary": SUMMARY}
+    )
+
+    captured = capsys.readouterr()
+    out = captured.out + captured.err
+    assert res.status_code == 502
+    assert '"error_code":"BadRequestError"' in out
+    assert AGENT_CANARY_NAME not in out
+    assert AGENT_CANARY_NAME not in res.text
+    assert credits_left(user_id) == 1
+    assert sent["model"] == "claude-sonnet-5-5"
+    assert sent["tools"] == agent.TOOLS
+    assert sent["messages"][0]["role"] == "user"
+    assert "tool_choice" not in sent
+
+
+def test_sdk_loggers_cannot_print_request_bodies(capsys):
+    import logging
+
+    for name in ("anthropic", "httpx", "httpcore"):
+        logging.getLogger(name).error("request body %s", CANARY)
+    captured = capsys.readouterr()
+    assert CANARY not in captured.out + captured.err
+
+
+def test_old_agent_steps_are_purged(https_client, monkeypatch):
+    from datetime import timedelta
+
+    from sqlalchemy import select
+
+    from server.auth import now
+    from server.db import _session_factory
+    from server.models import AgentRun, AgentStep
+    from server.routers import agent
+    from tests.agent_helpers import SUMMARY, ScriptedModel, reply, search, sign_in
+
+    user_id = sign_in(https_client, monkeypatch)
+    with _session_factory()() as s:
+        old = AgentRun(user_id=user_id, model="m", status="done")
+        s.add(old)
+        s.flush()
+        s.add(
+            AgentStep(
+                run_id=old.id,
+                index=0,
+                request={"instruction": "album for P3"},
+                created_at=now() - timedelta(days=31),
+            )
+        )
+        s.commit()
+    monkeypatch.setattr(agent, "call_model", ScriptedModel(reply(search())))
+    https_client.post("/api/agent/runs", json={"instruction": "album for P3", "library_summary": SUMMARY})
+    with _session_factory()() as s:
+        assert [st.index for st in s.scalars(select(AgentStep))] == [0]
+        assert s.scalar(select(AgentStep.run_id)) != old.id

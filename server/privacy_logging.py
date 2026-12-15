@@ -70,6 +70,9 @@ def configure_logging() -> None:
     _logger.addHandler(handler)
     _logger.setLevel(logging.INFO)
     _logger.propagate = False
+    # Third-party debug logging (ANTHROPIC_LOG=debug, httpx) would print request bodies.
+    for name in ("anthropic", "httpx", "httpcore"):
+        logging.getLogger(name).disabled = True
 
 
 def log_event(event: str, level: int = logging.INFO, **fields: object) -> None:
