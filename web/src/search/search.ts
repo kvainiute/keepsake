@@ -61,6 +61,7 @@ function toHit(index: Index, id: string, score: number | null): SearchHit {
   }
 }
 
+// Hits carry no scene labels: embedding every scene prompt would slow the first search for nothing.
 // Ranked by similarity to `text`; with no text, every photo with the people in it, oldest first.
 export async function searchPhotos(
   db: IDBDatabase,
@@ -69,7 +70,7 @@ export async function searchPhotos(
   { personIds = [], limit = 200 }: SearchFilters = {},
 ): Promise<SearchHit[]> {
   const query = embedTexts ? text.trim() : ''
-  const index = await loadIndex(db, embedTexts)
+  const index = await loadIndex(db, null)
   if (!query || !embedTexts) {
     return index.order
       .filter((id) => withEveryone(index, id, personIds))

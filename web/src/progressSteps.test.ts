@@ -34,6 +34,8 @@ describe('scan progress', () => {
 
   it('search on its own downloads and then embeds', () => {
     expect(searchPosition({ loaded: 50, total: 100 }, search(0, 8))).toEqual({ current: 'download', fraction: 0.5 })
+    expect(searchPosition({ loaded: 50, total: 100 }, search(8, 8))).toEqual({ current: 'download', fraction: 0.5 })
+    expect(searchPosition({ loaded: 100, total: 100 }, search(0, 0))).toEqual({ current: 'process', fraction: 1 })
     expect(overallFraction(SEARCH_STEPS, searchPosition({ loaded: 100, total: 100 }, search(4, 8)))).toBeCloseTo(0.7)
   })
 })

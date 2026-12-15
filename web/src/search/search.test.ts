@@ -138,12 +138,11 @@ describe('searchPhotos', () => {
     return db
   }
 
-  it('finds photos by text, best first, with their people and scenes', async () => {
+  it('finds photos by text, best first, with their people', async () => {
     const db = await wedding()
     const hits = await searchPhotos(db, fakeEmbedTexts(), 'rings')
     expect(hits.map((h) => h.id).sort()).toEqual(['photo_1', 'photo_5'])
     expect(hits[0].score).toBeGreaterThanOrEqual(hits[1].score as number)
-    expect(hits[0].scenes[0]).toBe('rings')
   })
 
   it('combines text with people, who must all be in the photo', async () => {
@@ -173,13 +172,16 @@ describe('searchPhotos', () => {
     expect(hits.map((h) => [h.id, h.score, h.scenes])).toEqual([['photo_3', null, []]])
   })
 
-  it('embeds the scene and neutral prompts once per text model', async () => {
+  it('embeds the neutral prompts once per text model, and no scene prompts', async () => {
     const db = await wedding()
     const embed = fakeEmbedTexts()
     await searchPhotos(db, embed, 'rings')
     await searchPhotos(db, embed, 'cake')
-    expect(embed.calls.filter((c) => c.includes(scenePrompts('rings')[1]))).toHaveLength(1)
     expect(embed.calls.filter((c) => c.includes(NEUTRAL_PROMPTS[0]))).toHaveLength(1)
+    expect(embed.calls.filter((c) => c.includes(scenePrompts('rings')[1]))).toHaveLength(0)
+    await sceneSummary(db, embed)
+    await sceneSummary(db, embed)
+    expect(embed.calls.filter((c) => c.includes(scenePrompts('rings')[1]))).toHaveLength(1)
   })
 
   it('answers the agent tool with ids and known scene labels only', async () => {

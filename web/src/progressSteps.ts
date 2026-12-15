@@ -38,8 +38,10 @@ export const SEARCH_STEPS: ProgressStep[] = [
 ]
 
 export function searchPosition(download: Bytes, search: EmbedProgress): StepPosition {
-  if (search.done > 0) return { current: 'process', fraction: search.done / search.total }
-  return { current: 'download', fraction: download.total > 0 ? download.loaded / download.total : 0 }
+  if (download.total === 0 || download.loaded < download.total) {
+    return { current: 'download', fraction: download.total > 0 ? download.loaded / download.total : 0 }
+  }
+  return { current: 'process', fraction: search.total > 0 ? search.done / search.total : 1 }
 }
 
 export const IMPORT_STEPS: ProgressStep[] = [{ id: 'add', label: 'Adding photos', weight: 1 }]

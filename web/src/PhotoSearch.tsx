@@ -4,7 +4,7 @@ import PersonPicker from './PersonPicker.tsx'
 import ProgressSteps from './ProgressSteps.tsx'
 import { type Bytes, SEARCH_STEPS, searchPosition } from './progressSteps.ts'
 import { WORD_SEARCH_COST } from './ScanOptions.tsx'
-import { type Clip, createClipWorker, type EmbedProgress, embedLibrary } from './search/clip.ts'
+import { type Clip, createClipWorker, type EmbedProgress, embedLibrary, neutralVectors } from './search/clip.ts'
 import { parseQuery } from './search/rank.ts'
 import { type SearchHit, searchPhotos } from './search/search.ts'
 
@@ -54,22 +54,27 @@ export default function PhotoSearch({ db, photoCount, revision, wordSearch, onWo
     indexing.current = null
   }, [photoCount])
 
+  // Ready means every photo is embedded and the text model is loaded, so the first search is quick.
   const ensureIndexed = useCallback((): Promise<void> => {
+    let ready = false
     const show = () => {
-      const progress = embedded.current
-      if (progress.total > 0 && progress.done < progress.total) {
-        setStatus({ kind: 'indexing', progress, download: downloaded.current })
-      }
+      if (!ready) setStatus({ kind: 'indexing', progress: embedded.current, download: downloaded.current })
     }
     clip.current ??= createClipWorker((m) => {
       downloaded.current = m
       show()
     })
     const worker = clip.current
-    indexing.current ??= embedLibrary(db, worker.embedImage, (p) => {
-      embedded.current = p
-      show()
-    })
+    indexing.current ??= Promise.all([
+      embedLibrary(db, worker.embedImage, (p) => {
+        embedded.current = p
+        show()
+      }),
+      neutralVectors(worker.embedTexts),
+    ])
+      .then(() => {
+        ready = true
+      })
       .then(() => setStatus((s) => (s.kind === 'indexing' ? { kind: 'idle' } : s)))
       .catch((err) => {
         indexing.current = null
