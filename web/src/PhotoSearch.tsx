@@ -3,6 +3,7 @@ import { listPeople, type PersonRecord } from './faces/storage.ts'
 import PersonPicker from './PersonPicker.tsx'
 import ProgressSteps from './ProgressSteps.tsx'
 import { type Bytes, SEARCH_STEPS, searchPosition } from './progressSteps.ts'
+import { WORD_SEARCH_COST } from './ScanOptions.tsx'
 import { type Clip, createClipWorker, type EmbedProgress, embedLibrary } from './search/clip.ts'
 import { parseQuery } from './search/rank.ts'
 import { type SearchHit, searchPhotos } from './search/search.ts'
@@ -11,6 +12,8 @@ type Props = {
   db: IDBDatabase
   photoCount: number
   revision: number
+  wordSearch: boolean
+  onWordSearch: (on: boolean) => Promise<void>
   onResults: (hits: SearchHit[] | null) => void
 }
 
@@ -18,12 +21,12 @@ type Status =
   | { kind: 'idle' }
   | { kind: 'indexing'; progress: EmbedProgress; download: Bytes }
   | { kind: 'searching' }
-  | { kind: 'done'; count: number }
+  | { kind: 'done'; count: number; ranked: boolean }
   | { kind: 'error' }
 
 const DEBOUNCE_MS = 250
 
-export default function PhotoSearch({ db, photoCount, revision, onResults }: Props) {
+export default function PhotoSearch({ db, photoCount, revision, wordSearch, onWordSearch, onResults }: Props) {
   const [query, setQuery] = useState('')
   const [picked, setPicked] = useState<string[]>([])
   const [people, setPeople] = useState<PersonRecord[]>([])
@@ -67,7 +70,7 @@ export default function PhotoSearch({ db, photoCount, revision, onResults }: Pro
       embedded.current = p
       show()
     })
-      .then(() => undefined)
+      .then(() => setStatus((s) => (s.kind === 'indexing' ? { kind: 'idle' } : s)))
       .catch((err) => {
         indexing.current = null
         throw err
@@ -79,7 +82,8 @@ export default function PhotoSearch({ db, photoCount, revision, onResults }: Pro
   const parsed = useMemo(() => parseQuery(query, named), [query, named])
   const personIds = useMemo(() => [...new Set([...picked, ...parsed.personIds])], [picked, parsed.personIds])
 
-  const active = parsed.text !== '' || personIds.length > 0
+  const byWords = wordSearch && parsed.text !== ''
+  const active = byWords || personIds.length > 0
 
   useEffect(() => {
     if (!active) {
@@ -89,13 +93,14 @@ export default function PhotoSearch({ db, photoCount, revision, onResults }: Pro
     let cancelled = false
     const timer = setTimeout(async () => {
       try {
-        await ensureIndexed()
-        if (cancelled || !clip.current) return
+        if (byWords) await ensureIndexed()
+        if (cancelled) return
         setStatus({ kind: 'searching' })
-        const hits = await searchPhotos(db, clip.current.embedTexts, parsed.text, { personIds })
+        const embedTexts = byWords && clip.current ? clip.current.embedTexts : null
+        const hits = await searchPhotos(db, embedTexts, parsed.text, { personIds })
         if (cancelled) return
         onResults(hits)
-        setStatus({ kind: 'done', count: hits.length })
+        setStatus({ kind: 'done', count: hits.length, ranked: embedTexts !== null })
       } catch {
         if (!cancelled) setStatus({ kind: 'error' })
       }
@@ -104,7 +109,7 @@ export default function PhotoSearch({ db, photoCount, revision, onResults }: Pro
       cancelled = true
       clearTimeout(timer)
     }
-  }, [db, active, parsed.text, personIds, revision, onResults, ensureIndexed])
+  }, [db, active, byWords, parsed.text, personIds, revision, onResults, ensureIndexed])
 
   const label = (id: string) => people.find((p) => p.id === id)?.name || id
   const options = named.filter((p) => !personIds.includes(p.id)).map((p) => ({ id: p.id, name: p.name || p.id, detail: p.name ? p.id : undefined }))
@@ -115,10 +120,12 @@ export default function PhotoSearch({ db, photoCount, revision, onResults }: Pro
         <input
           className="people-search photo-search-input"
           type="search"
-          placeholder="Search photos, e.g. rings close-up or P3 dancing"
-          aria-label="Search photos"
+          placeholder={wordSearch ? 'Search photos, e.g. rings close-up or P3 dancing' : 'Filter by people, e.g. P3 or a name'}
+          aria-label={wordSearch ? 'Search photos' : 'Filter photos by people'}
           value={query}
-          onFocus={() => void ensureIndexed().catch(() => setStatus({ kind: 'error' }))}
+          onFocus={() => {
+            if (wordSearch) void ensureIndexed().catch(() => setStatus({ kind: 'error' }))
+          }}
           onChange={(e) => setQuery(e.target.value)}
         />
         {options.length > 0 && <PersonPicker label="With…" options={options} onPick={(id) => setPicked((p) => [...p, id])} compact />}
@@ -133,12 +140,57 @@ export default function PhotoSearch({ db, photoCount, revision, onResults }: Pro
           </span>
         ))}
       </div>
-      {active && <SearchStatus status={status} text={parsed.text} />}
+      {(active || status.kind === 'indexing') && <SearchStatus status={status} />}
+      {!wordSearch && (
+        <WordSearchOffer
+          typed={parsed.text !== ''}
+          photoCount={photoCount}
+          onAccept={async () => {
+            await onWordSearch(true)
+            await ensureIndexed().catch(() => setStatus({ kind: 'error' }))
+          }}
+        />
+      )}
     </div>
   )
 }
 
-function SearchStatus({ status, text }: { status: Status; text: string }) {
+type OfferProps = { typed: boolean; photoCount: number; onAccept: () => Promise<void> }
+
+function WordSearchOffer({ typed, photoCount, onAccept }: OfferProps) {
+  const [asking, setAsking] = useState(false)
+  if (!asking) {
+    return (
+      <p className="hint photo-search-status">
+        {typed && 'Search by words is off, so only people filter these photos. '}
+        <button type="button" className="link" onClick={() => setAsking(true)}>
+          Search by what is in the photos…
+        </button>
+      </p>
+    )
+  }
+  return (
+    <div className="photo-search-offer">
+      <p>
+        <strong>Turn on search by words?</strong>
+        <span className="hint">
+          Finds photos by what is in them, like “cake” or “rings close-up”. {WORD_SEARCH_COST} Then {photoCount}{' '}
+          {photoCount === 1 ? 'photo is' : 'photos are'} prepared in this browser.
+        </span>
+      </p>
+      <div className="photo-search-offer-actions">
+        <button type="button" className="link" onClick={() => setAsking(false)}>
+          Not now
+        </button>
+        <button type="button" onClick={() => void onAccept()}>
+          Turn on
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function SearchStatus({ status }: { status: Status }) {
   switch (status.kind) {
     case 'indexing':
       return (
@@ -155,7 +207,9 @@ function SearchStatus({ status, text }: { status: Status; text: string }) {
     case 'done':
       return (
         <p className="hint photo-search-status">
-          {status.count === 0 ? 'No matching photos.' : `${status.count} ${status.count === 1 ? 'photo' : 'photos'}${text ? ', best match first' : ''}`}
+          {status.count === 0
+            ? 'No matching photos.'
+            : `${status.count} ${status.count === 1 ? 'photo' : 'photos'}${status.ranked ? ', best match first' : ''}`}
         </p>
       )
     case 'error':

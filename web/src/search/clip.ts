@@ -7,9 +7,9 @@ import { saveEmbedding, unembeddedPhotoIds } from './storage.ts'
 
 export type EmbedImage = (image: Blob) => Promise<Float32Array>
 export type EmbedTexts = (texts: string[]) => Promise<Float32Array[]>
-export type Clip = { embedImage: EmbedImage; embedTexts: EmbedTexts; dispose: () => void }
+export type Clip = { embedImage: EmbedImage; embedTexts: EmbedTexts; prefetchText: () => Promise<void>; dispose: () => void }
 
-type Payload = { kind: 'image'; image: Blob } | { kind: 'text'; texts: string[] }
+type Payload = { kind: 'image'; image: Blob } | { kind: 'text'; texts: string[] } | { kind: 'prefetch' }
 
 export function createClipWorker(onDownload?: (m: DownloadMessage) => void): Clip {
   const worker = new Worker(new URL('./clip.worker.ts', import.meta.url), { type: 'module' })
@@ -33,6 +33,7 @@ export function createClipWorker(onDownload?: (m: DownloadMessage) => void): Cli
   return {
     embedImage: async (image) => (await send({ kind: 'image', image }))[0],
     embedTexts: (texts) => send({ kind: 'text', texts }),
+    prefetchText: async () => void (await send({ kind: 'prefetch' })),
     dispose: () => worker.terminate(),
   }
 }

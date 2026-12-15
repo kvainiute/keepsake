@@ -26,3 +26,23 @@ export async function unembeddedPhotoIds(db: IDBDatabase): Promise<string[]> {
   const current = new Set(embeddings.filter((e) => e.model === CLIP_MODEL).map((e) => e.id))
   return photos.map((p) => p.id).filter((id) => !current.has(id))
 }
+
+const WORD_SEARCH = 'wordSearch'
+
+export async function getWordSearch(db: IDBDatabase): Promise<boolean | null> {
+  return (await request<boolean | undefined>(db.transaction('meta', 'readonly').objectStore('meta').get(WORD_SEARCH))) ?? null
+}
+
+export async function setWordSearch(db: IDBDatabase, on: boolean): Promise<void> {
+  const tx = db.transaction('meta', 'readwrite')
+  tx.objectStore('meta').put(on, WORD_SEARCH)
+  await done(tx)
+}
+
+type UserAgentData = { mobile?: boolean }
+
+// Off by default on phones: the models are about 300 MB and need memory a phone tab may not have.
+export function isPhone(nav: Navigator = navigator): boolean {
+  const data = (nav as Navigator & { userAgentData?: UserAgentData }).userAgentData
+  return data?.mobile ?? /Mobi|Android|iPhone/i.test(nav.userAgent)
+}

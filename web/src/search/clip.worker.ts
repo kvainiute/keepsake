@@ -16,14 +16,34 @@ type Text = { session: ort.InferenceSession; tokenizer: Tokenizer }
 let vision: Promise<ort.InferenceSession> | null = null
 let text: Promise<Text> | null = null
 
-// WebGPU runs these 8-bit models without error but returns nearly the same vector for every input.
 const fetchModel = createDownloadTracker((m) => self.postMessage(m))
-const createSession = async (file: string) =>
-  ort.InferenceSession.create(await fetchModel(`${MODELS}${file}`), { executionProviders: ['wasm'], logSeverityLevel: 3 })
+
+// fp16, not the 8-bit exports: those drift far enough from CLIP to lose smaller things in a photo.
+// The text model gives wrong vectors on WebGPU, so only the image model uses it.
+async function createSession(file: string, gpu: boolean): Promise<ort.InferenceSession> {
+  const bytes = await fetchModel(`${MODELS}${file}`)
+  const backends = gpu && 'gpu' in navigator ? ['webgpu', 'wasm'] : ['wasm']
+  let lastError: unknown
+  for (const backend of backends) {
+    try {
+      return await ort.InferenceSession.create(bytes, { executionProviders: [backend], logSeverityLevel: 3 })
+    } catch (err) {
+      lastError = err
+    }
+  }
+  throw lastError
+}
+
+const TEXT_FILES = ['text_model_fp16.onnx', 'tokenizer.json', 'tokenizer_config.json']
+
+// Downloads the text model into the HTTP cache without loading it, so the first search needs no network.
+async function prefetchText(): Promise<void> {
+  await Promise.all(TEXT_FILES.map((f) => fetchModel(`${MODELS}${f}`)))
+}
 
 async function loadText(): Promise<Text> {
   const [session, json, config] = await Promise.all([
-    createSession('text_model_quantized.onnx'),
+    createSession('text_model_fp16.onnx', false),
     fetch(`${MODELS}tokenizer.json`).then((r) => r.json()),
     fetch(`${MODELS}tokenizer_config.json`).then((r) => r.json()),
   ])
@@ -38,7 +58,7 @@ function retrying<T>(load: () => Promise<T>, reset: () => void): Promise<T> {
 }
 
 async function embedImage(image: Blob): Promise<Float32Array> {
-  vision ??= retrying(() => createSession('vision_model_quantized.onnx'), () => (vision = null))
+  vision ??= retrying(() => createSession('vision_model_fp16.onnx', true), () => (vision = null))
   const session = await vision
   const bitmap = await createImageBitmap(image)
   try {
@@ -70,7 +90,8 @@ self.onmessage = async (event: MessageEvent<ClipRequest>) => {
   const req = event.data
   let response: ClipResponse
   try {
-    const vectors = req.kind === 'image' ? [await embedImage(req.image)] : await embedTexts(req.texts)
+    const vectors =
+      req.kind === 'image' ? [await embedImage(req.image)] : req.kind === 'text' ? await embedTexts(req.texts) : (await prefetchText(), [])
     response = { ok: true, requestId: req.requestId, vectors }
   } catch (err) {
     response = { ok: false, requestId: req.requestId, error: err instanceof Error ? err.name : 'Error' }

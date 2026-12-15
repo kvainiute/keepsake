@@ -7,7 +7,7 @@ import { CLIP_MODEL } from './protocol.ts'
 import { NEUTRAL_PROMPTS, normalize } from './rank.ts'
 import { SCENE_LABELS, type SceneLabel, scenePrompts } from './scenes.ts'
 import { runSearchPhotosTool, sceneSummary, searchPhotos, ToolInputError } from './search.ts'
-import { listEmbeddings, saveEmbedding, unembeddedPhotoIds } from './storage.ts'
+import { getWordSearch, isPhone, listEmbeddings, saveEmbedding, setWordSearch, unembeddedPhotoIds } from './storage.ts'
 
 let dbName: string
 let n = 0
@@ -105,6 +105,24 @@ describe('embedding storage', () => {
   })
 })
 
+describe('word search setting', () => {
+  it('is unset until chosen, then remembered', async () => {
+    const db = await library(1)
+    expect(await getWordSearch(db)).toBeNull()
+    await setWordSearch(db, false)
+    expect(await getWordSearch(db)).toBe(false)
+  })
+
+  it('treats phones as phones and laptops as laptops', () => {
+    const nav = (userAgent: string, mobile?: boolean) =>
+      ({ userAgent, userAgentData: mobile === undefined ? undefined : { mobile } }) as unknown as Navigator
+    expect(isPhone(nav('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148'))).toBe(true)
+    expect(isPhone(nav('Mozilla/5.0 (Linux; Android 15; Pixel 9) Mobile Safari/537.36', true))).toBe(true)
+    expect(isPhone(nav('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15'))).toBe(false)
+    expect(isPhone(nav('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140.0', false))).toBe(false)
+  })
+})
+
 describe('searchPhotos', () => {
   async function wedding() {
     const db = await library(5)
@@ -147,6 +165,12 @@ describe('searchPhotos', () => {
       ['photo_2', null],
       ['photo_3', null],
     ])
+  })
+
+  it('filters by people without the search model when word search is off', async () => {
+    const db = await wedding()
+    const hits = await searchPhotos(db, null, 'dancing', { personIds: ['P3', 'P4'] })
+    expect(hits.map((h) => [h.id, h.score, h.scenes])).toEqual([['photo_3', null, []]])
   })
 
   it('embeds the scene and neutral prompts once per text model', async () => {

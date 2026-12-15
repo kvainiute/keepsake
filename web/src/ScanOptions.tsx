@@ -8,6 +8,7 @@ export type ScanStatus = {
   mode: ScanMode | null;
   expected: number | null;
   people: number;
+  wordSearch: boolean;
 };
 
 type Props = {
@@ -15,6 +16,7 @@ type Props = {
   photoCount: number;
   onMode: (mode: ScanMode) => void;
   onExpected: (n: number | null) => void;
+  onWordSearch: (on: boolean) => void;
   onStart: () => void;
   onResults: () => void;
   onBack: () => void;
@@ -36,6 +38,7 @@ export default function ScanOptions({
   photoCount,
   onMode,
   onExpected,
+  onWordSearch,
   onStart,
   onResults,
   onBack,
@@ -54,6 +57,7 @@ export default function ScanOptions({
           found={people}
           onSave={onExpected}
         />
+        <WordSearchChoice on={status.wordSearch} onChange={onWordSearch} />
         <p className="hint">
           Everything runs in this browser. Photos and names stay on this device.
         </p>
@@ -136,6 +140,36 @@ function ScanModeChoice({ mode, pending, onChange }: ScanModeProps) {
           </span>
         </label>
       ))}
+    </fieldset>
+  );
+}
+
+export const WORD_SEARCH_COST = "Downloads about 300 MB once.";
+
+function WordSearchChoice({
+  on,
+  onChange,
+}: {
+  on: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <fieldset className="scan-mode">
+      <legend className="visually-hidden">Search</legend>
+      <label className={on ? "is-checked" : undefined}>
+        <input
+          type="checkbox"
+          checked={on}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+        <span>
+          <strong>Also make photos searchable by words</strong>
+          <span className="hint">
+            Find photos by what is in them, like “cake” or “rings close-up”.{" "}
+            {WORD_SEARCH_COST} You can still filter by people without it.
+          </span>
+        </span>
+      </label>
     </fieldset>
   );
 }

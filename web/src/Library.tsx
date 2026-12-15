@@ -11,6 +11,7 @@ import ProgressSteps from './ProgressSteps.tsx'
 import { type Bytes, IMPORT_STEPS, overallFraction, SCAN_STEPS, scanPosition } from './progressSteps.ts'
 import { createClipWorker, type EmbedProgress, embedLibrary } from './search/clip.ts'
 import type { SearchHit } from './search/search.ts'
+import { getWordSearch, isPhone, setWordSearch } from './search/storage.ts'
 import UndoToast from './UndoToast.tsx'
 import { animateDrawerClosed } from './drawerControl.ts'
 import { createFaceWorker, type ScanProgress, scanLibrary } from './faces/scanner.ts'
@@ -41,17 +42,24 @@ const STEPS: { id: Step; label: string }[] = [
 
 const NO_BYTES: Bytes = { loaded: 0, total: 0 }
 
-const NO_STATUS: ScanStatus = { pending: { faces: 0, outfits: 0 }, mode: null, expected: null, people: 0 }
+const NO_STATUS: ScanStatus = { pending: { faces: 0, outfits: 0 }, mode: null, expected: null, people: 0, wordSearch: false }
 
 async function loadStatus(db: IDBDatabase): Promise<ScanStatus> {
-  const [faces, outfits, mode, expected, people] = await Promise.all([
+  const [faces, outfits, mode, expected, people, wordSearch] = await Promise.all([
     unscannedPhotoIds(db, 'faces'),
     unscannedPhotoIds(db, 'outfits'),
     getScanMode(db),
     getExpectedPeople(db),
     listPeople(db),
+    getWordSearch(db),
   ])
-  return { pending: { faces: faces.length, outfits: outfits.length }, mode, expected, people: people.length }
+  return {
+    pending: { faces: faces.length, outfits: outfits.length },
+    mode,
+    expected,
+    people: people.length,
+    wordSearch: wordSearch ?? !isPhone(),
+  }
 }
 
 export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () => void }> } = {}) {
@@ -131,8 +139,13 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
     setStep('scan')
     const worker = createFaceWorker(setFaceBytes)
     // Search embeddings are made alongside; if they fail, search makes them on first use instead.
-    const clip = createClipWorker(setClipBytes)
-    const indexing = embedLibrary(db, clip.embedImage, setSearchIndex, stop.signal).catch(() => null)
+    const clip = status.wordSearch ? createClipWorker(setClipBytes) : null
+    const indexing = clip
+      ? Promise.all([
+          embedLibrary(db, clip.embedImage, setSearchIndex, stop.signal),
+          clip.prefetchText(),
+        ]).catch(() => null)
+      : null
     let failedAll = false
     try {
       const result = await scanLibrary(db, worker.detect, setScan, status.mode, stop.signal)
@@ -145,7 +158,7 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
       worker.dispose()
       if (failedAll) stop.abort()
       await indexing
-      clip.dispose()
+      clip?.dispose()
       setStopper(null)
       onChange()
     }
@@ -314,6 +327,7 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
           photoCount={photos.length}
           onMode={(m) => saveOption(() => setScanMode(db, m))}
           onExpected={(n) => saveOption(() => setExpectedPeople(db, n))}
+          onWordSearch={(on) => saveOption(() => setWordSearch(db, on))}
           onStart={findPeople}
           onResults={() => setStep('results')}
           onBack={() => setStep('photos')}
@@ -350,7 +364,14 @@ export default function Library({ Empty }: { Empty?: ComponentType<{ choose: () 
               <h2>Photos</h2>
               <span className="hint">Choose a photo to see who is in it</span>
             </div>
-            <PhotoSearch db={db} photoCount={photos.length} revision={revision} onResults={setHits} />
+            <PhotoSearch
+              db={db}
+              photoCount={photos.length}
+              revision={revision}
+              wordSearch={status.wordSearch}
+              onWordSearch={(on) => saveOption(() => setWordSearch(db, on))}
+              onResults={setHits}
+            />
             <ul className="grid">
               {shown.map((p) => (
                 <Thumb

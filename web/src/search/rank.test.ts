@@ -12,9 +12,10 @@ describe('rankByText', () => {
   const neutral = [randomUnit(rand, 512)]
   const mix = (a: Float32Array, b: Float32Array, wa: number) => normalize(Array.from(a, (v, i) => wa * v + (1 - wa) * b[i]))
 
-  it('keeps only photos the query fits clearly better than a neutral caption, best first', () => {
+  it('keeps photos the query fits better than a neutral caption and close to the best match', () => {
     const ranked = rankByText(query, neutral, [
-      { id: 'photo_1', vector: mix(query, neutral[0], 0.6) },
+      { id: 'photo_1', vector: mix(query, neutral[0], 0.75) },
+      { id: 'photo_5', vector: mix(query, neutral[0], 0.6) },
       { id: 'photo_2', vector: neutral[0] },
       { id: 'photo_3', vector: mix(query, neutral[0], 0.8) },
       { id: 'photo_4', vector: mix(neutral[0], randomUnit(rand, 512), 0.7) },

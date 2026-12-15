@@ -76,24 +76,24 @@
       "source": "opencv_zoo"
     },
     {
-      "name": "clip/vision_model_quantized.onnx",
+      "name": "clip/vision_model_fp16.onnx",
       "source": "clip",
-      "path": "onnx/vision_model_quantized.onnx",
-      "sha256": "583fd1110a514667812fee7d684952aaf82a99b959760c8d7dca7e0ab9839299",
-      "size": 89117001,
+      "path": "onnx/vision_model_fp16.onnx",
+      "sha256": "35c4e0fb0aeee527dcde1693520b214a34424a786babd530f35366bad5844efd",
+      "size": 176080659,
       "license": "MIT",
       "upstream": "https://github.com/openai/CLIP",
-      "note": "CLIP ViT-B/32 image encoder, 8-bit dynamic quantization by Xenova"
+      "note": "CLIP ViT-B/32 image encoder, fp16 export by Xenova"
     },
     {
-      "name": "clip/text_model_quantized.onnx",
+      "name": "clip/text_model_fp16.onnx",
       "source": "clip",
-      "path": "onnx/text_model_quantized.onnx",
-      "sha256": "73baab855d406190da9faa498cfedf65f15cf309f4cc7385b7b032e6d08e5c3a",
-      "size": 64504507,
+      "path": "onnx/text_model_fp16.onnx",
+      "sha256": "df587ffbf248bf20d44fa6e16adc5ebc27ead691860e5333dbdaab5fd6bf3f6e",
+      "size": 127339794,
       "license": "MIT",
       "upstream": "https://github.com/openai/CLIP",
-      "note": "CLIP ViT-B/32 text encoder, loaded only when searching"
+      "note": "CLIP ViT-B/32 text encoder, fp16 export by Xenova; loaded only when searching"
     },
     {
       "name": "clip/tokenizer.json",

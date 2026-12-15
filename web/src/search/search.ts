@@ -14,19 +14,20 @@ type Index = {
   vectors: Map<string, Float32Array>
   present: Map<string, Set<string>>
   shown: Map<string, string[]>
-  scenes: SceneVectors
+  scenes: SceneVectors | null
 }
 
 const byNumber = (a: string, b: string) => Number(a.slice(1)) - Number(b.slice(1))
 
 // Confirmed presence only. Hidden people (strangers, staff) can be filtered on but are left off results.
-async function loadIndex(db: IDBDatabase, embedTexts: EmbedTexts): Promise<Index> {
+// Without `embedTexts` (word search off) photos get no scene labels.
+async function loadIndex(db: IDBDatabase, embedTexts: EmbedTexts | null): Promise<Index> {
   const [photos, embeddings, presence, people, scenes] = await Promise.all([
     listPhotos(db),
     listEmbeddings(db),
     listPhotoPeople(db),
     listPeople(db),
-    sceneVectors(embedTexts),
+    embedTexts ? sceneVectors(embedTexts) : null,
   ])
   const hidden = new Set(people.filter((p) => p.hidden).map((p) => p.id))
   const present = new Map<string, Set<string>>()
@@ -56,20 +57,20 @@ function toHit(index: Index, id: string, score: number | null): SearchHit {
     id,
     score,
     personIds: index.shown.get(id) ?? [],
-    scenes: vector ? sceneLabels(vector, index.scenes).map((s) => s.label) : [],
+    scenes: vector && index.scenes ? sceneLabels(vector, index.scenes).map((s) => s.label) : [],
   }
 }
 
 // Ranked by similarity to `text`; with no text, every photo with the people in it, oldest first.
 export async function searchPhotos(
   db: IDBDatabase,
-  embedTexts: EmbedTexts,
+  embedTexts: EmbedTexts | null,
   text: string,
   { personIds = [], limit = 200 }: SearchFilters = {},
 ): Promise<SearchHit[]> {
+  const query = embedTexts ? text.trim() : ''
   const index = await loadIndex(db, embedTexts)
-  const query = text.trim()
-  if (!query) {
+  if (!query || !embedTexts) {
     return index.order
       .filter((id) => withEveryone(index, id, personIds))
       .slice(0, limit)
@@ -85,10 +86,10 @@ export async function searchPhotos(
 }
 
 export async function sceneSummary(db: IDBDatabase, embedTexts: EmbedTexts): Promise<Partial<Record<SceneLabel, number>>> {
-  const index = await loadIndex(db, embedTexts)
+  const [index, scenes] = await Promise.all([loadIndex(db, embedTexts), sceneVectors(embedTexts)])
   const counts: Partial<Record<SceneLabel, number>> = {}
   for (const v of index.vectors.values()) {
-    for (const { label } of sceneLabels(v, index.scenes)) counts[label] = (counts[label] ?? 0) + 1
+    for (const { label } of sceneLabels(v, scenes)) counts[label] = (counts[label] ?? 0) + 1
   }
   return counts
 }
@@ -119,12 +120,12 @@ export async function runSearchPhotosTool(
   input: Record<string, unknown>,
 ): Promise<SearchPhotosResult> {
   const { scene, person_ids: personIds, limit } = parseSearchPhotosInput(input)
-  const index = await loadIndex(db, embedTexts)
+  const [index, scenes] = await Promise.all([loadIndex(db, embedTexts), sceneVectors(embedTexts)])
   let ids = index.order.filter((id) => withEveryone(index, id, personIds))
   if (scene) {
     const scored = ids.flatMap((id) => {
       const v = index.vectors.get(id)
-      const match = v && sceneLabels(v, index.scenes).find((s) => s.label === scene)
+      const match = v && sceneLabels(v, scenes).find((s) => s.label === scene)
       return match ? [{ id, p: match.probability }] : []
     })
     ids = scored.sort((a, b) => b.p - a.p).map((s) => s.id)
