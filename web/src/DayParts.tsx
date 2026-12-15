@@ -52,6 +52,7 @@ function withPlaced(day: Day, ids: string[], partId: string, index: number): Day
   const inOrder = day.parts.flatMap((p) => p.photoIds).filter((id) => moving.has(id))
   const parts = day.parts
     .map((p) => {
+      if (p.id !== partId && !p.photoIds.some((id) => moving.has(id))) return p
       const rest = p.photoIds.filter((id) => !moving.has(id))
       return { ...p, photoIds: p.id === partId ? [...rest.slice(0, index), ...inOrder, ...rest.slice(index)] : rest }
     })
@@ -64,20 +65,19 @@ type TileProps = {
   src: string | undefined
   selected: boolean
   open: boolean
-  selecting: boolean
   onPress: (e: PointerEvent, id: string) => void
   onActivate: (e: MouseEvent, id: string) => void
   onCheckDown: (e: PointerEvent, id: string) => void
   onCheckClick: (e: MouseEvent, id: string) => void
 }
 
-const Tile = memo(function Tile({ id, src, selected, open, selecting, onPress, onActivate, onCheckDown, onCheckClick }: TileProps) {
+const Tile = memo(function Tile({ id, src, selected, open, onPress, onActivate, onCheckDown, onCheckClick }: TileProps) {
   return (
     <li data-photo={id} className={[selected && 'selected', open && 'open'].filter(Boolean).join(' ') || undefined}>
       <button
         type="button"
         className="day-photo"
-        aria-label={selecting ? `${selected ? 'Deselect' : 'Select'} ${id}` : `Open ${id}`}
+        aria-label={`Open ${id}`}
         onPointerDown={(e) => onPress(e, id)}
         onClick={(e) => onActivate(e, id)}
       >
@@ -100,6 +100,28 @@ const Tile = memo(function Tile({ id, src, selected, open, selecting, onPress, o
       </button>
     </li>
   )
+})
+
+type GridProps = {
+  ids: string[]
+  className: string
+  thumb: (id: string) => string | undefined
+  selectedKey: string
+  openId: string | null
+  carriedKey: string
+  slot: number
+  handlers: Pick<TileProps, 'onPress' | 'onActivate' | 'onCheckDown' | 'onCheckClick'>
+}
+
+// Redraws only when this part's photos, selection, open photo or gap change.
+const PhotoGrid = memo(function PhotoGrid({ ids, className, thumb, selectedKey, openId, carriedKey, slot, handlers }: GridProps) {
+  const chosen = new Set(selectedKey ? selectedKey.split(',') : [])
+  const carried = new Set(carriedKey ? carriedKey.split(',') : [])
+  const items = ids
+    .filter((id) => !carried.has(id))
+    .map((id) => <Tile key={id} id={id} src={thumb(id)} selected={chosen.has(id)} open={openId === id} {...handlers} />)
+  if (slot >= 0) items.splice(slot, 0, <li key="slot" className="day-slot" aria-hidden="true" />)
+  return <ul className={className}>{items}</ul>
 })
 
 function loadTileSize(): TileSize {
@@ -164,12 +186,18 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
   useEffect(() => {
     if (!gesture) return
     let frame = 0
+    let pending = 0
     const move = (e: globalThis.PointerEvent) => {
       pointer.current = { x: e.clientX, y: e.clientY }
       if (!gesture.active && Math.hypot(e.clientX - gesture.x, e.clientY - gesture.y) > MOVE_PX) {
         setGesture({ ...gesture, active: true })
         if (gesture.kind === 'carry') setInsertAt(originOf(gesture.ids))
-      } else if (gesture.active) follow(e.clientX, e.clientY)
+      } else if (gesture.active && !pending) {
+        pending = requestAnimationFrame(() => {
+          pending = 0
+          follow(pointer.current.x, pointer.current.y)
+        })
+      }
     }
     const follow = (x: number, y: number) => {
       if (gesture.kind === 'sweep') {
@@ -193,7 +221,7 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
         if (gesture.kind === 'carry') {
           const ids = gesture.ids
           const to = outlinePartAt(e.clientX, e.clientY)
-          const at = to ? { part: to, index: Infinity } : insertAt
+          const at = to ? { part: to, index: Infinity } : (insertionAt(e.clientX, e.clientY) ?? insertAt)
           if (at && day) drop(day, ids, at)
         }
       }
@@ -222,8 +250,10 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
       window.removeEventListener('pointerup', end)
       window.removeEventListener('pointercancel', end)
       cancelAnimationFrame(frame)
+      cancelAnimationFrame(pending)
     }
   })
+
 
   useEffect(() => {
     if (!selected.size) return
@@ -257,7 +287,10 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
     const row = Math.floor((y - top) / stepY)
     if (row < 0 || !cell) return { part: part.id, index: count }
     const col = Math.max(0, Math.min(tracks.length, Math.floor((x - left - cell / 2) / stepX) + 1))
-    return { part: part.id, index: Math.min(count, row * tracks.length + col) }
+    const at = row * tracks.length + col
+    if (grid.querySelector('.day-slot')) return { part: part.id, index: Math.min(count, at) }
+    const before = [...grid.children].slice(0, at).filter((li) => li instanceof HTMLElement && !carried.has(li.dataset.photo ?? ''))
+    return { part: part.id, index: before.length }
   }
 
   function drop(current: Day, ids: string[], at: Slot) {
@@ -268,7 +301,10 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
     const before = target ? (target.photoIds.slice(target.photoIds.indexOf(ids.find((id) => target.photoIds.includes(id)) ?? '')).find((id) => !ids.includes(id)) ?? null) : null
     setDay(next)
     clear()
-    void change(() => placePhotos(db, ids, at.part, before))
+    placePhotos(db, ids, at.part, before).catch(() => {
+      setError('That change didn’t save. Try again.')
+      void loadDay(db).then(setDay)
+    })
   }
 
   function outlinePartAt(x: number, y: number): string | null {
@@ -383,23 +419,30 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
 
   const placed = useRef(new Map<string, { part: string; x: number; y: number }>())
   useLayoutEffect(() => {
-    const next = new Map<string, { part: string; x: number; y: number }>()
+    if (!carrying) {
+      placed.current = new Map()
+      return
+    }
+    const seen: [HTMLElement, string, { part: string; x: number; y: number }][] = []
     for (const grid of document.querySelectorAll<HTMLElement>('.day-timeline .day-grid')) {
       const part = grid.closest<HTMLElement>('[data-part]')?.dataset.part ?? ''
       const base = grid.getBoundingClientRect()
       if (base.bottom < 0 || base.top > window.innerHeight) continue
       for (const li of grid.querySelectorAll<HTMLElement>(':scope > li[data-photo]')) {
         const r = li.getBoundingClientRect()
-        const id = li.dataset.photo ?? ''
-        const now = { part, x: r.left - base.left, y: r.top - base.top }
-        const was = placed.current.get(id)
-        next.set(id, now)
-        if (was?.part === part && (was.x !== now.x || was.y !== now.y)) {
-          li.animate([{ transform: `translate(${was.x - now.x}px, ${was.y - now.y}px)` }, { transform: 'none' }], { duration: 160, easing: 'ease-out' })
-        }
+        if (r.bottom < 0) continue
+        if (r.top > window.innerHeight) break
+        seen.push([li, li.dataset.photo ?? '', { part, x: r.left - base.left, y: r.top - base.top }])
       }
     }
-    placed.current = next
+    const before = placed.current
+    placed.current = new Map(seen.map(([, id, at]) => [id, at]))
+    for (const [li, id, now] of seen) {
+      const was = before.get(id)
+      if (was?.part === now.part && (was.x !== now.x || was.y !== now.y)) {
+        li.animate([{ transform: `translate(${was.x - now.x}px, ${was.y - now.y}px)` }, { transform: 'none' }], { duration: 140, easing: 'ease-out' })
+      }
+    }
   }, [insertAt, day, carrying])
 
   const handlers = useRef({ press, activate, sweepFrom, checkClick })
@@ -420,28 +463,20 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
     else toggle(id)
   }
 
-  const tile = (id: string) => (
-    <Tile
-      key={id}
-      id={id}
-      src={thumb(id)}
-      selected={selected.has(id)}
-      open={openId === id}
-      selecting={selected.size > 0}
-      onPress={onPress}
-      onActivate={onActivate}
-      onCheckDown={onCheckDown}
-      onCheckClick={onCheckClick}
+  const tileHandlers = useMemo(() => ({ onPress, onActivate, onCheckDown, onCheckClick }), [onPress, onActivate, onCheckDown, onCheckClick])
+
+  const grid = (ids: string[], className: string, partId: string | null) => (
+    <PhotoGrid
+      ids={ids}
+      className={className}
+      thumb={thumb}
+      selectedKey={selected.size ? ids.filter((id) => selected.has(id)).join(',') : ''}
+      openId={openId && ids.includes(openId) ? openId : null}
+      carriedKey={carrying ? ids.filter((id) => carried.has(id)).join(',') : ''}
+      slot={carrying && insertAt && insertAt.part === partId ? insertAt.index : -1}
+      handlers={tileHandlers}
     />
   )
-
-  function gridOf(part: DayPart) {
-    if (!carrying) return part.photoIds.map(tile)
-    const shown = part.photoIds.filter((id) => !carried.has(id))
-    const items = shown.map(tile)
-    if (insertAt?.part === part.id) items.splice(insertAt.index, 0, <li key="slot" className="day-slot" aria-hidden="true" />)
-    return items
-  }
 
   return (
     <section className={selected.size ? 'card day-parts selecting' : 'card day-parts'} style={{ '--tile': `${TILE_SIZES[tileSize]}px` } as CSSProperties}>
@@ -466,7 +501,7 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
       )}
       {error && <p className="error day-note">{error}</p>}
       {hits || !parts.length ? (
-        <ul className="day-grid day-flat">{timeline.map(tile)}</ul>
+        grid(timeline, 'day-grid day-flat', null)
       ) : (
         <div className="day-layout">
           <nav className="day-outline" aria-label="Parts of the day">
@@ -596,7 +631,7 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
                     </button>
                   )}
                 </header>
-                <ul className="day-grid">{gridOf(part)}</ul>
+                {grid(part.photoIds, 'day-grid', part.id)}
               </section>
             ))}
           </div>

@@ -5,7 +5,7 @@ import { getLargeImage, getThumb } from './library/storage.ts'
 // Object URLs loaded on first use and revoked when the component goes away.
 function useBlobUrls(db: IDBDatabase, load: (db: IDBDatabase, id: string) => Promise<Blob | undefined>) {
   const urls = useRef(new Map<string, string | null>())
-  const [, bump] = useState(0)
+  const [version, bump] = useState(0)
 
   useEffect(() => {
     const map = urls.current
@@ -28,7 +28,9 @@ function useBlobUrls(db: IDBDatabase, load: (db: IDBDatabase, id: string) => Pro
       }
       return map.get(id) ?? undefined
     },
-    [db, load],
+    // A new function once more images load, so memoized grids redraw.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [db, load, version],
   )
 }
 

@@ -316,9 +316,6 @@ button.day-outline-jump:hover {
   background: var(--accent-soft);
 }
 
-.day-timeline.carrying .day-grid {
-  min-height: calc(var(--tile, 104px) + 20px);
-}
 
 .day-grid li {
   position: relative;
@@ -431,7 +428,8 @@ button.day-check:hover {
   cursor: grab;
 }
 
-.day-timeline.carrying,
-.day-timeline.carrying .day-photo {
-  cursor: grabbing;
+
+.day-grid > li {
+  content-visibility: auto;
+  contain-intrinsic-size: auto var(--tile, 104px);
 }
