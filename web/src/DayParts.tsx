@@ -1,4 +1,4 @@
-import { type CSSProperties, type MouseEvent, memo, type PointerEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, type MouseEvent, memo, useLayoutEffect, type PointerEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MAX_PARTS } from './day/parts.ts'
 import { partScenes, type SceneCount } from './day/scenes.ts'
 import {
@@ -44,7 +44,20 @@ const TILE_SIZES = { Small: 64, Medium: 104, Large: 160 }
 type TileSize = keyof typeof TILE_SIZES
 const TILE_SIZE = 'keepsake.photoSize'
 
-type Slot = { part: string; before: string | null }
+type Slot = { part: string; index: number }
+
+// The day as it looks once `ids` sit at `index` among the other photos of `partId`; emptied parts go.
+function withPlaced(day: Day, ids: string[], partId: string, index: number): Day {
+  const moving = new Set(ids)
+  const inOrder = day.parts.flatMap((p) => p.photoIds).filter((id) => moving.has(id))
+  const parts = day.parts
+    .map((p) => {
+      const rest = p.photoIds.filter((id) => !moving.has(id))
+      return { ...p, photoIds: p.id === partId ? [...rest.slice(0, index), ...inOrder, ...rest.slice(index)] : rest }
+    })
+    .filter((p) => p.photoIds.length > 0)
+  return { ...day, parts }
+}
 
 type TileProps = {
   id: string
@@ -156,7 +169,22 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
       if (!gesture.active && Math.hypot(e.clientX - gesture.x, e.clientY - gesture.y) > MOVE_PX) {
         setGesture({ ...gesture, active: true })
         if (gesture.kind === 'carry') setInsertAt(originOf(gesture.ids))
+      } else if (gesture.active) follow(e.clientX, e.clientY)
+    }
+    const follow = (x: number, y: number) => {
+      if (gesture.kind === 'sweep') {
+        const id = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-photo]')?.dataset.photo
+        if (id && id !== lastSwept.current) {
+          lastSwept.current = id
+          setSelected(new Set([...gesture.base, ...between(gesture.start, id)]))
+        }
+        return
       }
+      if (ghost.current) ghost.current.style.transform = `translate(${x + 12}px, ${y + 12}px)`
+      const over = outlinePartAt(x, y)
+      setCarryOver((c) => (c === over ? c : over))
+      const at = over ? null : insertionAt(x, y)
+      setInsertAt((s) => (s?.part === at?.part && s?.index === at?.index ? s : at))
     }
     const end = (e: globalThis.PointerEvent) => {
       if (gesture.active) {
@@ -165,10 +193,8 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
         if (gesture.kind === 'carry') {
           const ids = gesture.ids
           const to = outlinePartAt(e.clientX, e.clientY)
-          const at = to ? null : insertAt
-          const origin = originOf(ids)
-          if (to) void change(() => movePhotosToPart(db, ids, to), true)
-          else if (at && !(origin && at.part === origin.part && at.before === origin.before)) void change(() => placePhotos(db, ids, at.part, at.before), true)
+          const at = to ? { part: to, index: Infinity } : insertAt
+          if (at && day) drop(day, ids, at)
         }
       }
       setGesture(null)
@@ -180,19 +206,9 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
       const { x, y } = pointer.current
       if (gesture.active) {
         const by = y < EDGE ? y - EDGE : y > window.innerHeight - EDGE ? y - (window.innerHeight - EDGE) : 0
-        if (by) window.scrollBy(0, Math.max(-30, Math.min(30, by / 2)))
-        if (gesture.kind === 'sweep') {
-          const id = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-photo]')?.dataset.photo
-          if (id && id !== lastSwept.current) {
-            lastSwept.current = id
-            setSelected(new Set([...gesture.base, ...between(gesture.start, id)]))
-          }
-        } else {
-          if (ghost.current) ghost.current.style.transform = `translate(${x + 12}px, ${y + 12}px)`
-          const over = outlinePartAt(x, y)
-          setCarryOver((c) => (c === over ? c : over))
-          const at = over ? null : insertionAt(x, y)
-          if (at !== 'keep') setInsertAt((s) => (s?.part === at?.part && s?.before === at?.before ? s : at))
+        if (by) {
+          window.scrollBy(0, Math.max(-30, Math.min(30, by / 2)))
+          follow(x, y)
         }
       }
       frame = requestAnimationFrame(tick)
@@ -219,24 +235,40 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
   function originOf(ids: string[]): Slot | null {
     const part = day?.parts.find((p) => p.photoIds.includes(ids[0]))
     if (!part) return null
-    const rest = part.photoIds.slice(part.photoIds.indexOf(ids[0]))
-    return { part: part.id, before: rest.find((id) => !ids.includes(id)) ?? null }
+    const before = part.photoIds.slice(0, part.photoIds.indexOf(ids[0]))
+    return { part: part.id, index: before.filter((id) => !ids.includes(id)).length }
   }
 
-  // Over a photo: before or after it. Anywhere else in a part: its end. Over the gap itself: unchanged.
-  function insertionAt(x: number, y: number): Slot | 'keep' | null {
-    const el = document.elementFromPoint(x, y)
-    if (!el) return null
-    if (el.closest('.day-slot')) return 'keep'
-    const part = el.closest<HTMLElement>('.day-timeline [data-part]')?.dataset.part
-    if (!part) return null
-    const tile = el.closest<HTMLElement>('li[data-photo]')
-    const photo = tile?.dataset.photo
-    if (!tile || !photo) return { part, before: null }
-    const r = tile.getBoundingClientRect()
-    if (x < r.left + r.width / 2) return { part, before: photo }
-    const ids = day?.parts.find((p) => p.id === part)?.photoIds ?? []
-    return { part, before: ids.slice(ids.indexOf(photo) + 1).find((id) => !carried.has(id)) ?? null }
+  // From the grid's fixed rows and columns, so the answer doesn't change as photos move aside for the gap.
+  function insertionAt(x: number, y: number): Slot | null {
+    const section = document.elementFromPoint(x, y)?.closest<HTMLElement>('.day-timeline [data-part]')
+    const part = day?.parts.find((p) => p.id === section?.dataset.part)
+    const grid = section?.querySelector<HTMLElement>('.day-grid')
+    if (!part || !grid) return null
+    const count = part.photoIds.filter((id) => !carried.has(id)).length
+    const style = getComputedStyle(grid)
+    const tracks = style.gridTemplateColumns.split(' ')
+    const cell = parseFloat(tracks[0])
+    const box = grid.getBoundingClientRect()
+    const left = box.left + parseFloat(style.paddingLeft)
+    const top = box.top + parseFloat(style.paddingTop)
+    const stepX = cell + (parseFloat(style.columnGap) || 0)
+    const stepY = cell + (parseFloat(style.rowGap) || 0)
+    const row = Math.floor((y - top) / stepY)
+    if (row < 0 || !cell) return { part: part.id, index: count }
+    const col = Math.max(0, Math.min(tracks.length, Math.floor((x - left - cell / 2) / stepX) + 1))
+    return { part: part.id, index: Math.min(count, row * tracks.length + col) }
+  }
+
+  function drop(current: Day, ids: string[], at: Slot) {
+    const next = withPlaced(current, ids, at.part, at.index)
+    const same = JSON.stringify(next.parts.map((p) => p.photoIds)) === JSON.stringify(current.parts.map((p) => p.photoIds))
+    if (same) return
+    const target = next.parts.find((p) => p.id === at.part)
+    const before = target ? (target.photoIds.slice(target.photoIds.indexOf(ids.find((id) => target.photoIds.includes(id)) ?? '')).find((id) => !ids.includes(id)) ?? null) : null
+    setDay(next)
+    clear()
+    void change(() => placePhotos(db, ids, at.part, before))
   }
 
   function outlinePartAt(x: number, y: number): string | null {
@@ -349,6 +381,27 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
     void change(() => newPartFrom(db, chosen, groupName.trim()), true)
   }
 
+  const placed = useRef(new Map<string, { part: string; x: number; y: number }>())
+  useLayoutEffect(() => {
+    const next = new Map<string, { part: string; x: number; y: number }>()
+    for (const grid of document.querySelectorAll<HTMLElement>('.day-timeline .day-grid')) {
+      const part = grid.closest<HTMLElement>('[data-part]')?.dataset.part ?? ''
+      const base = grid.getBoundingClientRect()
+      if (base.bottom < 0 || base.top > window.innerHeight) continue
+      for (const li of grid.querySelectorAll<HTMLElement>(':scope > li[data-photo]')) {
+        const r = li.getBoundingClientRect()
+        const id = li.dataset.photo ?? ''
+        const now = { part, x: r.left - base.left, y: r.top - base.top }
+        const was = placed.current.get(id)
+        next.set(id, now)
+        if (was?.part === part && (was.x !== now.x || was.y !== now.y)) {
+          li.animate([{ transform: `translate(${was.x - now.x}px, ${was.y - now.y}px)` }, { transform: 'none' }], { duration: 160, easing: 'ease-out' })
+        }
+      }
+    }
+    placed.current = next
+  }, [insertAt, day, carrying])
+
   const handlers = useRef({ press, activate, sweepFrom, checkClick })
   useEffect(() => {
     handlers.current = { press, activate, sweepFrom, checkClick }
@@ -386,10 +439,7 @@ export default function DayParts({ db, photoIds, revision, wordSearch, search, h
     if (!carrying) return part.photoIds.map(tile)
     const shown = part.photoIds.filter((id) => !carried.has(id))
     const items = shown.map(tile)
-    if (insertAt?.part === part.id) {
-      const at = insertAt.before ? shown.indexOf(insertAt.before) : -1
-      items.splice(at < 0 ? items.length : at, 0, <li key="slot" className="day-slot" aria-hidden="true" />)
-    }
+    if (insertAt?.part === part.id) items.splice(insertAt.index, 0, <li key="slot" className="day-slot" aria-hidden="true" />)
     return items
   }
 
